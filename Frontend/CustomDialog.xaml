@@ -1,0 +1,53 @@
+<Window x:Class="SafeExamBrowser.CustomDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        Background="Transparent"
+        AllowsTransparency="True"
+        Title="CustomDialog" Height="200" Width="400">
+
+    <Border Background="White"
+            CornerRadius="10"
+            BorderBrush="#E0E0E0"
+            BorderThickness="1">
+        <Grid Margin="20">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Title Bar -->
+            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10">
+                <!-- Icon Placeholder -->
+                <TextBlock x:Name="IconTextBlock" 
+                           FontSize="20" 
+                           Margin="0,0,10,0"
+                           VerticalAlignment="Center"/>
+                
+                <!-- Title -->
+                <TextBlock x:Name="TitleTextBlock" 
+                           FontSize="18" 
+                           FontWeight="Bold" 
+                           VerticalAlignment="Center"/>
+            </StackPanel>
+
+            <!-- Message Content -->
+            <TextBlock x:Name="MessageTextBlock" 
+                       Grid.Row="1" 
+                       TextWrapping="Wrap"
+                       VerticalAlignment="Center"
+                       Margin="0,0,0,20"/>
+
+            <!-- Buttons -->
+            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                <!-- Buttons will be added here programmatically -->
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window> 

@@ -1,0 +1,121 @@
+{
+  "Version": 1,
+  "WorkspaceRootPath": "C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\",
+  "Documents": [
+    {
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\MainWindow.xaml||{F11ACC28-31D1-4C80-A34B-F4E09D3D753C}",
+      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:SafeExamBrowser\\MainWindow.xaml||{F11ACC28-31D1-4C80-A34B-F4E09D3D753C}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\CameraCaptureWindow.xaml.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:SafeExamBrowser\\CameraCaptureWindow.xaml.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\MainWindow.xaml.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:SafeExamBrowser\\MainWindow.xaml.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\CameraCaptureWindow.xaml||{8B382828-6202-11D1-8870-0000F87579D2}",
+      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:SafeExamBrowser\\CameraCaptureWindow.xaml||{8B382828-6202-11D1-8870-0000F87579D2}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\SafeExamBrowser.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}",
+      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:SafeExamBrowser\\SafeExamBrowser.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Anshu Konda\\AppData\\Local\\Temp\\.vsdbgsrc\\0a84cc53936b314ba955b54f50bf4796d8234943f3fd7b93873381b45d404026\\XamlReader.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    }
+  ],
+  "DocumentGroupContainers": [
+    {
+      "Orientation": 0,
+      "VerticalTabListWidth": 256,
+      "DocumentGroups": [
+        {
+          "DockedWidth": 200,
+          "SelectedChildIndex": 4,
+          "Children": [
+            {
+              "$type": "Document",
+              "DocumentIndex": 4,
+              "Title": "SafeExamBrowser.csproj",
+              "DocumentMoniker": "C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\SafeExamBrowser.csproj",
+              "RelativeDocumentMoniker": "SafeExamBrowser\\SafeExamBrowser.csproj",
+              "ToolTip": "C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\SafeExamBrowser.csproj",
+              "RelativeToolTip": "SafeExamBrowser\\SafeExamBrowser.csproj",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAsAAAAmAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
+              "WhenOpened": "2025-05-13T09:13:12.114Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 3,
+              "Title": "CameraCaptureWindow.xaml",
+              "DocumentMoniker": "C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\CameraCaptureWindow.xaml",
+              "RelativeDocumentMoniker": "SafeExamBrowser\\CameraCaptureWindow.xaml",
+              "ToolTip": "C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\CameraCaptureWindow.xaml",
+              "RelativeToolTip": "SafeExamBrowser\\CameraCaptureWindow.xaml",
+              "ViewState": "AgIAAAEAAAAAAAAAAAAqwAsAAAAVAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.003549|",
+              "WhenOpened": "2025-05-13T07:19:44.374Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 2,
+              "Title": "MainWindow.xaml.cs",
+              "DocumentMoniker": "C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\MainWindow.xaml.cs",
+              "RelativeDocumentMoniker": "SafeExamBrowser\\MainWindow.xaml.cs",
+              "ToolTip": "C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\MainWindow.xaml.cs",
+              "RelativeToolTip": "SafeExamBrowser\\MainWindow.xaml.cs",
+              "ViewState": "AgIAAF8AAAAAAAAAAAAgwGcAAAAiAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2025-05-13T05:30:20.447Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 1,
+              "Title": "CameraCaptureWindow.xaml.cs",
+              "DocumentMoniker": "C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\CameraCaptureWindow.xaml.cs",
+              "RelativeDocumentMoniker": "SafeExamBrowser\\CameraCaptureWindow.xaml.cs",
+              "ToolTip": "C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\CameraCaptureWindow.xaml.cs",
+              "RelativeToolTip": "SafeExamBrowser\\CameraCaptureWindow.xaml.cs",
+              "ViewState": "AgIAAFIAAAAAAAAAAAAqwF4AAAABAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2025-05-13T07:20:01.43Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 0,
+              "Title": "MainWindow.xaml",
+              "DocumentMoniker": "C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\MainWindow.xaml",
+              "RelativeDocumentMoniker": "SafeExamBrowser\\MainWindow.xaml",
+              "ToolTip": "C:\\Users\\Anshu Konda\\Desktop\\SafeExamBrowser\\SafeExamBrowser\\MainWindow.xaml",
+              "RelativeToolTip": "SafeExamBrowser\\MainWindow.xaml",
+              "ViewState": "AgIAAIABAAAAAAAAAAAgwIIBAAAwAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.003549|",
+              "WhenOpened": "2025-05-13T05:29:14.426Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 5,
+              "Title": "XamlReader.cs",
+              "DocumentMoniker": "C:\\Users\\Anshu Konda\\AppData\\Local\\Temp\\.vsdbgsrc\\0a84cc53936b314ba955b54f50bf4796d8234943f3fd7b93873381b45d404026\\XamlReader.cs",
+              "RelativeDocumentMoniker": "..\\..\\AppData\\Local\\Temp\\.vsdbgsrc\\0a84cc53936b314ba955b54f50bf4796d8234943f3fd7b93873381b45d404026\\XamlReader.cs",
+              "ToolTip": "C:\\Users\\Anshu Konda\\AppData\\Local\\Temp\\.vsdbgsrc\\0a84cc53936b314ba955b54f50bf4796d8234943f3fd7b93873381b45d404026\\XamlReader.cs",
+              "RelativeToolTip": "..\\..\\AppData\\Local\\Temp\\.vsdbgsrc\\0a84cc53936b314ba955b54f50bf4796d8234943f3fd7b93873381b45d404026\\XamlReader.cs",
+              "ViewState": "AgIAAK0BAAAAAAAAAAAgwLYBAAACAAAAAQAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2025-05-13T12:52:25.377Z",
+              "EditorCaption": ""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
