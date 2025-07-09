@@ -46,15 +46,33 @@ async def upload_image_to_supabase(filename, image_bytes):
                 raise Exception(f"Failed to upload image: {await resp.text()}")
     return f"{SUPABASE_URL}/storage/v1/object/public/{SUPABASE_BUCKET}/{filename}"
 
+def has_images_in_paragraph(para):
+    """More robust image detection"""
+    try:
+        # Check for various image elements
+        for run in para.runs:
+            if run._element.xpath('.//w:drawing'):
+                return True
+            if run._element.xpath('.//w:pict'):
+                return True
+            if run._element.xpath('.//w:object'):
+                return True
+            if run._element.xpath('.//w:blip'):
+                return True
+        return False
+    except:
+        return False
+
 async def parse_docx_and_upload_images(docx_path):
     doc = Document(docx_path)
     zipf = ZipFile(docx_path)
 
-    # Extract image binaries in order
+    # Extract image binaries 
     image_files = [f for f in zipf.namelist() if f.startswith("word/media/")]
     image_files.sort()  # Ensure order is consistent
-
     image_data_list = [zipf.read(f) for f in image_files]
+    
+    # Track current image index for each question (resets per question)
     image_index = 0
 
     questions = []
@@ -66,15 +84,25 @@ async def parse_docx_and_upload_images(docx_path):
     current_context = None  # 'question' or 'option'
     last_option_letter = None
 
+    debug_logs = []  # For debugging
+    
     for para in doc.paragraphs:
         text = para.text.strip()
+        has_images = has_images_in_paragraph(para)
+        
+        debug_logs.append(f"Processing: '{text}' | Has images: {has_images} | Context: {current_context}")
 
-        # Check if this paragraph contains images
-        has_images = any(run._element.xpath('.//w:drawing') for run in para.runs)
+        # Don't reset context too aggressively - preserve it for image assignment
+        # Only reset context when we hit ANSWER, main topic, or subtopic
+        if text.startswith(("ANSWER", "Main Topic", "main topic", "Subtopic", "subtopic")):
+            current_context = None
 
         if text.startswith("Q"):
-            # Save previous question
+            debug_logs.append(f"Starting new question: '{text}' | Questions so far: {len(questions)}")
+            
+            # Save previous question if exists
             if current_question:
+                debug_logs.append(f"Saving previous question: {current_question['text'][:50]}...")
                 questions.append({
                     "question": current_question["text"],
                     "question_img": current_question.get("question_img"),
@@ -88,12 +116,17 @@ async def parse_docx_and_upload_images(docx_path):
                 current_main_topic = None
                 current_sub_topic = None
 
-            # Extract question text without Q1., Q2., etc.
+            # Reset image index for new question to allow image reuse across questions
+            image_index = 0
+            debug_logs.append(f"Reset image index to 0 for new question | Available images: {len(image_data_list)}")
+
+            # Extract question text
             question_text = text.split(".", 1)[1].strip() if "." in text else text
             current_question = {"text": question_text, "question_img": None}
             current_context = "question"
+            debug_logs.append(f"New question text: '{question_text}' | Context set to: {current_context}")
 
-            # Check if there's an image in this paragraph or the next available image
+            # Handle images in question paragraph
             if has_images and image_index < len(image_data_list):
                 filename = f"{uuid.uuid4()}.png"
                 supa_url = await upload_image_to_supabase(filename, image_data_list[image_index])
@@ -107,7 +140,7 @@ async def parse_docx_and_upload_images(docx_path):
             last_option_letter = option_letter
             current_context = "option"
 
-            # Check if there's an image in this paragraph or the next available image
+            # Handle images in option paragraph
             if has_images and image_index < len(image_data_list):
                 filename = f"{uuid.uuid4()}.png"
                 supa_url = await upload_image_to_supabase(filename, image_data_list[image_index])
@@ -126,19 +159,52 @@ async def parse_docx_and_upload_images(docx_path):
             current_sub_topic = text.split(":")[-1].strip()
             current_context = None
 
-        elif not text and has_images and image_index < len(image_data_list):
-            # Image-only paragraph, assign based on context
-            filename = f"{uuid.uuid4()}.png"
-            supa_url = await upload_image_to_supabase(filename, image_data_list[image_index])
-            image_index += 1
+        # Handle standalone images (paragraphs with only images, no text)
+        elif not text and has_images:
+            debug_logs.append(f"Found image paragraph | Context: {current_context} | Last option: {last_option_letter} | Image index: {image_index}/{len(image_data_list)}")
+            
+            if image_index < len(image_data_list):
+                filename = f"{uuid.uuid4()}.png"
+                supa_url = await upload_image_to_supabase(filename, image_data_list[image_index])
+                image_index += 1
+                
+                debug_logs.append(f"Uploading image: {supa_url} | Context: {current_context} | Last option: {last_option_letter}")
 
-            if current_context == "question" and current_question and not current_question.get("question_img"):
-                current_question["question_img"] = supa_url
-            elif current_context == "option" and last_option_letter and not current_options[last_option_letter].get("img_url"):
-                current_options[last_option_letter]["img_url"] = supa_url
+                # Priority assignment logic
+                assigned = False
+                
+                # 1. If we're in question context and question doesn't have image
+                if current_context == "question" and current_question and not current_question.get("question_img"):
+                    current_question["question_img"] = supa_url
+                    assigned = True
+                    debug_logs.append(f"Assigned to question: {supa_url}")
+                
+                # 2. If we're in option context and last option doesn't have image
+                elif current_context == "option" and last_option_letter and current_options.get(last_option_letter) and not current_options[last_option_letter].get("img_url"):
+                    current_options[last_option_letter]["img_url"] = supa_url
+                    assigned = True
+                    debug_logs.append(f"Assigned to option {last_option_letter}: {supa_url}")
+                
+                # 3. Fallback: Try to assign to last option if it doesn't have image
+                elif last_option_letter and current_options.get(last_option_letter) and not current_options[last_option_letter].get("img_url"):
+                    current_options[last_option_letter]["img_url"] = supa_url
+                    assigned = True
+                    debug_logs.append(f"Assigned to last option {last_option_letter} (fallback): {supa_url}")
+                
+                # 4. Final fallback: assign to current question if no image
+                elif current_question and not current_question.get("question_img"):
+                    current_question["question_img"] = supa_url
+                    assigned = True
+                    debug_logs.append(f"Assigned to current question (fallback): {supa_url}")
+                
+                if not assigned:
+                    debug_logs.append(f"WARNING: Could not assign image: {supa_url}")
+            else:
+                debug_logs.append(f"WARNING: Image detected but no more images available in data list")
 
-    # Save last question
+    # Save the last question if it exists
     if current_question:
+        debug_logs.append(f"Saving final question: {current_question['text'][:50]}...")
         questions.append({
             "question": current_question["text"],
             "question_img": current_question.get("question_img"),
@@ -147,9 +213,21 @@ async def parse_docx_and_upload_images(docx_path):
             "sub_topic": current_sub_topic or "",
             "options": current_options
         })
+    
+    debug_logs.append(f"Total questions processed: {len(questions)}")
 
+    # Process any remaining unassigned images (shouldn't happen with well-formed docs)
+    while image_index < len(image_data_list):
+        filename = f"{uuid.uuid4()}.png"
+        supa_url = await upload_image_to_supabase(filename, image_data_list[image_index])
+        image_index += 1
+        print(f"Warning: Unassigned image found: {supa_url}")
+
+    # Print debug logs for troubleshooting
+    for log in debug_logs:
+        print(log)
+    
     return questions
-
 # GET routes
 @aptitude.get("/aptitude/questions", response_model=list[QuestionModel])
 async def get_all_questions():
@@ -196,7 +274,25 @@ async def upload_docx(file: UploadFile = File(...)):
         inserted_ids.append(str(result.inserted_id))
 
     os.remove(tmp_path)
-    return {"message": "Questions uploaded successfully", "inserted": len(inserted_ids), "ids": inserted_ids}
+    
+    # Debug information
+    debug_info = []
+    for i, q in enumerate(questions, 1):
+        debug_info.append({
+            "question_number": i,
+            "has_question_image": bool(q.get("question_img")),
+            "question_img_url": q.get("question_img"),
+            "options_with_images": {
+                k: bool(v.get("img_url")) for k, v in q.get("options", {}).items()
+            }
+        })
+    
+    return {
+        "message": "Questions uploaded successfully", 
+        "inserted": len(inserted_ids), 
+        "ids": inserted_ids,
+        "debug_info": debug_info
+    }
 
 @aptitude.post("/aptitude/question", response_model=QuestionModel)
 async def upload_single_question(question: dict = Body(...)):
@@ -320,6 +416,5 @@ async def delete_single_question(mongo_id: str = Path(..., description="The Mong
         "deleted_images": deleted_images,
         "total_images_found": len(image_urls)
     }
-
 
 
