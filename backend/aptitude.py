@@ -1,0 +1,325 @@
+from fastapi import FastAPI
+from fastapi import APIRouter
+from pymongo import MongoClient
+import motor.motor_asyncio
+from dotenv import load_dotenv
+import os
+from fastapi import HTTPException
+from fastapi import Path
+from model import QuestionModel
+from bson import ObjectId
+from fastapi import Body
+from fastapi import UploadFile, File
+from docx import Document
+import tempfile
+import uuid
+import aiohttp
+from zipfile import ZipFile
+
+
+
+load_dotenv()
+
+MONGO_URI = os.getenv("MONGO_URI")
+
+client = motor.motor_asyncio.AsyncIOMotorClient(MONGO_URI)
+db = client["ProctorLockExamNext"]
+collection = db["aptitude_questions"]
+
+aptitude = APIRouter()
+
+# Supabase setup
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")
+SUPABASE_BUCKET = "questions"
+
+async def upload_image_to_supabase(filename, image_bytes):
+    storage_url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}/{filename}"
+    headers = {
+        "Authorization": f"Bearer {SUPABASE_ANON_KEY}",
+        "apikey": SUPABASE_ANON_KEY,
+        "Content-Type": "application/octet-stream"
+    }
+    async with aiohttp.ClientSession() as session:
+        async with session.put(storage_url, data=image_bytes, headers=headers) as resp:
+            if resp.status not in [200, 201]:
+                raise Exception(f"Failed to upload image: {await resp.text()}")
+    return f"{SUPABASE_URL}/storage/v1/object/public/{SUPABASE_BUCKET}/{filename}"
+
+async def parse_docx_and_upload_images(docx_path):
+    doc = Document(docx_path)
+    zipf = ZipFile(docx_path)
+
+    # Extract image binaries in order
+    image_files = [f for f in zipf.namelist() if f.startswith("word/media/")]
+    image_files.sort()  # Ensure order is consistent
+
+    image_data_list = [zipf.read(f) for f in image_files]
+    image_index = 0
+
+    questions = []
+    current_question = None
+    current_options = {}
+    current_answer = None
+    current_main_topic = None
+    current_sub_topic = None
+    current_context = None  # 'question' or 'option'
+    last_option_letter = None
+
+    for para in doc.paragraphs:
+        text = para.text.strip()
+
+        # Check if this paragraph contains images
+        has_images = any(run._element.xpath('.//w:drawing') for run in para.runs)
+
+        if text.startswith("Q"):
+            # Save previous question
+            if current_question:
+                questions.append({
+                    "question": current_question["text"],
+                    "question_img": current_question.get("question_img"),
+                    "correct_answer": current_answer or "",
+                    "main_topic": current_main_topic or "",
+                    "sub_topic": current_sub_topic or "",
+                    "options": current_options
+                })
+                current_options = {}
+                current_answer = None
+                current_main_topic = None
+                current_sub_topic = None
+
+            # Extract question text without Q1., Q2., etc.
+            question_text = text.split(".", 1)[1].strip() if "." in text else text
+            current_question = {"text": question_text, "question_img": None}
+            current_context = "question"
+
+            # Check if there's an image in this paragraph or the next available image
+            if has_images and image_index < len(image_data_list):
+                filename = f"{uuid.uuid4()}.png"
+                supa_url = await upload_image_to_supabase(filename, image_data_list[image_index])
+                current_question["question_img"] = supa_url
+                image_index += 1
+
+        elif text.startswith(("A.", "B.", "C.", "D.")):
+            option_letter = text[0]  # Get A, B, C, or D
+            option_text = text[2:].strip()
+            current_options[option_letter] = {"text": option_text, "img_url": None}
+            last_option_letter = option_letter
+            current_context = "option"
+
+            # Check if there's an image in this paragraph or the next available image
+            if has_images and image_index < len(image_data_list):
+                filename = f"{uuid.uuid4()}.png"
+                supa_url = await upload_image_to_supabase(filename, image_data_list[image_index])
+                current_options[option_letter]["img_url"] = supa_url
+                image_index += 1
+
+        elif text.startswith("ANSWER"):
+            current_answer = text.split(":")[-1].strip()
+            current_context = None
+
+        elif text.lower().startswith("main topic"):
+            current_main_topic = text.split(":")[-1].strip()
+            current_context = None
+
+        elif text.lower().startswith("subtopic"):
+            current_sub_topic = text.split(":")[-1].strip()
+            current_context = None
+
+        elif not text and has_images and image_index < len(image_data_list):
+            # Image-only paragraph, assign based on context
+            filename = f"{uuid.uuid4()}.png"
+            supa_url = await upload_image_to_supabase(filename, image_data_list[image_index])
+            image_index += 1
+
+            if current_context == "question" and current_question and not current_question.get("question_img"):
+                current_question["question_img"] = supa_url
+            elif current_context == "option" and last_option_letter and not current_options[last_option_letter].get("img_url"):
+                current_options[last_option_letter]["img_url"] = supa_url
+
+    # Save last question
+    if current_question:
+        questions.append({
+            "question": current_question["text"],
+            "question_img": current_question.get("question_img"),
+            "correct_answer": current_answer or "",
+            "main_topic": current_main_topic or "",
+            "sub_topic": current_sub_topic or "",
+            "options": current_options
+        })
+
+    return questions
+
+# GET routes
+@aptitude.get("/aptitude/questions", response_model=list[QuestionModel])
+async def get_all_questions():
+    questions = []
+    async for q in collection.find():
+        q.pop('_id', None)
+        # Handle None values for validation
+        q['main_topic'] = q.get('main_topic') or ""
+        q['sub_topic'] = q.get('sub_topic') or ""
+        q['correct_answer'] = q.get('correct_answer') or ""
+        questions.append(q)
+    return questions
+
+@aptitude.get("/aptitude/questions/{mongo_id}", response_model=QuestionModel)
+async def get_single_question(mongo_id: str = Path(..., description="The MongoDB ObjectId of the question to retrieve")):
+    q = await collection.find_one({"_id": ObjectId(mongo_id)})
+    if not q:
+        raise HTTPException(status_code=404, detail="Question not found")
+    q.pop('_id', None)
+    # Handle None values for validation
+    q['main_topic'] = q.get('main_topic') or ""
+    q['sub_topic'] = q.get('sub_topic') or ""
+    q['correct_answer'] = q.get('correct_answer') or ""
+    return q
+
+# POST routes
+@aptitude.post("/aptitude/upload_docx")
+async def upload_docx(file: UploadFile = File(...)):
+    if not file.filename or not file.filename.endswith(".docx"):
+        raise HTTPException(status_code=400, detail="Only .docx files are supported.")
+    
+    # Save the uploaded .docx temporarily
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".docx") as tmp:
+        tmp.write(await file.read())
+        tmp_path = tmp.name
+
+    # Process the file
+    questions = await parse_docx_and_upload_images(tmp_path)
+
+    # Save each question to MongoDB
+    inserted_ids = []
+    for q in questions:
+        result = await collection.insert_one(q)
+        inserted_ids.append(str(result.inserted_id))
+
+    os.remove(tmp_path)
+    return {"message": "Questions uploaded successfully", "inserted": len(inserted_ids), "ids": inserted_ids}
+
+@aptitude.post("/aptitude/question", response_model=QuestionModel)
+async def upload_single_question(question: dict = Body(...)):
+    question.pop('_id', None)
+    await collection.insert_one(question)
+    return question
+
+# PUT routes
+@aptitude.put("/aptitude/questions/{mongo_id}", response_model=QuestionModel)
+async def update_single_question(mongo_id: str, update: dict):
+    update = {k: v for k, v in update.items() if k != "_id"}
+    result = await collection.find_one_and_update(
+        {"_id": ObjectId(mongo_id)},
+        {"$set": update},
+        return_document=True
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Question not found")
+    result.pop('_id', None)
+    # Handle None values for validation
+    result['main_topic'] = result.get('main_topic') or ""
+    result['sub_topic'] = result.get('sub_topic') or ""
+    result['correct_answer'] = result.get('correct_answer') or ""
+    return result
+
+# DELETE routes
+@aptitude.delete("/aptitude/questions")
+async def delete_all_questions():
+    # First, get all questions to extract image URLs
+    questions = []
+    async for q in collection.find():
+        questions.append(q)
+    
+    # Extract all image URLs from questions
+    image_urls = []
+    for q in questions:
+        # Question image
+        if q.get('question_img'):
+            image_urls.append(q['question_img'])
+        
+        # Option images
+        options = q.get('options', {})
+        for option_key, option_data in options.items():
+            if isinstance(option_data, dict) and option_data.get('img_url'):
+                image_urls.append(option_data['img_url'])
+    
+    # Delete images from Supabase
+    deleted_images = 0
+    for image_url in image_urls:
+        try:
+            # Extract filename from URL
+            filename = image_url.split('/')[-1]
+            delete_url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}/{filename}"
+            headers = {
+                "Authorization": f"Bearer {SUPABASE_ANON_KEY}",
+                "apikey": SUPABASE_ANON_KEY
+            }
+            
+            async with aiohttp.ClientSession() as session:
+                async with session.delete(delete_url, headers=headers) as resp:
+                    if resp.status in [200, 204]:
+                        deleted_images += 1
+        except Exception as e:
+            # Log error but continue with deletion
+            print(f"Failed to delete image {image_url}: {e}")
+    
+    # Delete all questions from MongoDB
+    result = await collection.delete_many({})
+    
+    return {
+        "deleted_count": result.deleted_count,
+        "deleted_images": deleted_images,
+        "total_images_found": len(image_urls)
+    }
+
+@aptitude.delete("/aptitude/questions/{mongo_id}")
+async def delete_single_question(mongo_id: str = Path(..., description="The MongoDB ObjectId of the question to delete")):
+    # First, get the question to extract image URLs
+    q = await collection.find_one({"_id": ObjectId(mongo_id)})
+    if not q:
+        raise HTTPException(status_code=404, detail="Question not found")
+    
+    # Extract image URLs from the question
+    image_urls = []
+    
+    # Question image
+    if q.get('question_img'):
+        image_urls.append(q['question_img'])
+    
+    # Option images
+    options = q.get('options', {})
+    for option_key, option_data in options.items():
+        if isinstance(option_data, dict) and option_data.get('img_url'):
+            image_urls.append(option_data['img_url'])
+    
+    # Delete images from Supabase
+    deleted_images = 0
+    for image_url in image_urls:
+        try:
+            # Extract filename from URL
+            filename = image_url.split('/')[-1]
+            delete_url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}/{filename}"
+            headers = {
+                "Authorization": f"Bearer {SUPABASE_ANON_KEY}",
+                "apikey": SUPABASE_ANON_KEY
+            }
+            
+            async with aiohttp.ClientSession() as session:
+                async with session.delete(delete_url, headers=headers) as resp:
+                    if resp.status in [200, 204]:
+                        deleted_images += 1
+        except Exception as e:
+            # Log error but continue with deletion
+            print(f"Failed to delete image {image_url}: {e}")
+    
+    # Delete the question from MongoDB
+    result = await collection.delete_one({"_id": ObjectId(mongo_id)})
+    
+    return {
+        "deleted": result.deleted_count > 0,
+        "deleted_images": deleted_images,
+        "total_images_found": len(image_urls)
+    }
+
+
+
