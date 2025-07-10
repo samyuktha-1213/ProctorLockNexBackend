@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 import os
 from fastapi import HTTPException
 from fastapi import Path
-from model import QuestionModel
+from model import AptitudeQuestionModel
 from bson import ObjectId
 from fastapi import Body
 from fastapi import UploadFile, File
@@ -15,6 +15,8 @@ import tempfile
 import uuid
 import aiohttp
 from zipfile import ZipFile
+import random
+import math
 
 
 
@@ -31,7 +33,7 @@ aptitude = APIRouter()
 # Supabase setup
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")
-SUPABASE_BUCKET = "questions"
+SUPABASE_BUCKET = "aptitude-questions"
 
 async def upload_image_to_supabase(filename, image_bytes):
     storage_url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}/{filename}"
@@ -229,8 +231,8 @@ async def parse_docx_and_upload_images(docx_path):
     
     return questions
 # GET routes
-@aptitude.get("/aptitude/questions", response_model=list[QuestionModel])
-async def get_all_questions():
+@aptitude.get("/aptitude/all_questions", response_model=list[AptitudeQuestionModel])
+async def get_all_aptitude_questions():
     questions = []
     async for q in collection.find():
         q.pop('_id', None)
@@ -241,7 +243,7 @@ async def get_all_questions():
         questions.append(q)
     return questions
 
-@aptitude.get("/aptitude/questions/{mongo_id}", response_model=QuestionModel)
+@aptitude.get("/aptitude/questionsbyid/{mongo_id}", response_model=AptitudeQuestionModel)
 async def get_single_question(mongo_id: str = Path(..., description="The MongoDB ObjectId of the question to retrieve")):
     q = await collection.find_one({"_id": ObjectId(mongo_id)})
     if not q:
@@ -252,6 +254,88 @@ async def get_single_question(mongo_id: str = Path(..., description="The MongoDB
     q['sub_topic'] = q.get('sub_topic') or ""
     q['correct_answer'] = q.get('correct_answer') or ""
     return q
+
+@aptitude.get("/aptitude/questions", response_model=list[AptitudeQuestionModel])
+async def get_aptitude_questions():
+    """
+    Get 25 questions with equal distribution across main topics and subtopics.
+    Questions are randomly selected within each category.
+    """
+    try:
+        # Get all distinct main topics
+        main_topics = await collection.distinct("main_topic")
+        main_topics = [topic for topic in main_topics if topic and topic.strip()]
+        
+        if not main_topics:
+            raise HTTPException(status_code=404, detail="No main topics found")
+        
+        total_questions = 25
+        questions_per_main_topic = total_questions // len(main_topics)
+        extra_questions = total_questions % len(main_topics)
+        
+        all_selected_questions = []
+        
+        # Process each main topic
+        for i, main_topic in enumerate(main_topics):
+            # Calculate questions for this main topic (distribute extra questions to first few topics)
+            current_topic_questions = questions_per_main_topic + (1 if i < extra_questions else 0)
+            
+            # Get all distinct subtopics for this main topic
+            subtopics = await collection.distinct("sub_topic", {"main_topic": main_topic})
+            subtopics = [subtopic for subtopic in subtopics if subtopic and subtopic.strip()]
+            
+            if not subtopics:
+                # If no subtopics, get random questions from this main topic
+                pipeline = [
+                    {"$match": {"main_topic": main_topic}},
+                    {"$sample": {"size": current_topic_questions}}
+                ]
+                async for q in collection.aggregate(pipeline):
+                    q.pop('_id', None)
+                    q['main_topic'] = q.get('main_topic') or ""
+                    q['sub_topic'] = q.get('sub_topic') or ""
+                    q['correct_answer'] = q.get('correct_answer') or ""
+                    all_selected_questions.append(q)
+                continue
+            
+            # Calculate questions per subtopic
+            questions_per_subtopic = current_topic_questions // len(subtopics)
+            extra_subtopic_questions = current_topic_questions % len(subtopics)
+            
+            # If we have more subtopics than questions needed, randomly select subtopics
+            if len(subtopics) > current_topic_questions:
+                selected_subtopics = random.sample(subtopics, current_topic_questions)
+                questions_per_subtopic = 1
+                extra_subtopic_questions = 0
+            else:
+                selected_subtopics = subtopics
+            
+            # Get questions from each selected subtopic
+            for j, subtopic in enumerate(selected_subtopics):
+                # Calculate questions for this subtopic
+                current_subtopic_questions = questions_per_subtopic + (1 if j < extra_subtopic_questions else 0)
+                
+                if current_subtopic_questions > 0:
+                    # Get random questions from this subtopic
+                    pipeline = [
+                        {"$match": {"main_topic": main_topic, "sub_topic": subtopic}},
+                        {"$sample": {"size": current_subtopic_questions}}
+                    ]
+                    async for q in collection.aggregate(pipeline):
+                        q.pop('_id', None)
+                        q['main_topic'] = q.get('main_topic') or ""
+                        q['sub_topic'] = q.get('sub_topic') or ""
+                        q['correct_answer'] = q.get('correct_answer') or ""
+                        all_selected_questions.append(q)
+        
+        # Shuffle the final list to randomize the order
+        random.shuffle(all_selected_questions)
+        
+        # Ensure we have exactly 25 questions (trim if necessary)
+        return all_selected_questions[:25]
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching balanced questions: {str(e)}")
 
 # POST routes
 @aptitude.post("/aptitude/upload_docx")
@@ -294,14 +378,14 @@ async def upload_docx(file: UploadFile = File(...)):
         "debug_info": debug_info
     }
 
-@aptitude.post("/aptitude/question", response_model=QuestionModel)
+@aptitude.post("/aptitude/upload_single_question", response_model=AptitudeQuestionModel)
 async def upload_single_question(question: dict = Body(...)):
     question.pop('_id', None)
     await collection.insert_one(question)
     return question
 
 # PUT routes
-@aptitude.put("/aptitude/questions/{mongo_id}", response_model=QuestionModel)
+@aptitude.put("/aptitude/questionsbyid/{mongo_id}", response_model=AptitudeQuestionModel)
 async def update_single_question(mongo_id: str, update: dict):
     update = {k: v for k, v in update.items() if k != "_id"}
     result = await collection.find_one_and_update(
@@ -319,7 +403,7 @@ async def update_single_question(mongo_id: str, update: dict):
     return result
 
 # DELETE routes
-@aptitude.delete("/aptitude/questions")
+@aptitude.delete("/aptitude/delete_all_questions")
 async def delete_all_questions():
     # First, get all questions to extract image URLs
     questions = []
@@ -368,7 +452,7 @@ async def delete_all_questions():
         "total_images_found": len(image_urls)
     }
 
-@aptitude.delete("/aptitude/questions/{mongo_id}")
+@aptitude.delete("/aptitude/delete_single_question/{mongo_id}")
 async def delete_single_question(mongo_id: str = Path(..., description="The MongoDB ObjectId of the question to delete")):
     # First, get the question to extract image URLs
     q = await collection.find_one({"_id": ObjectId(mongo_id)})
