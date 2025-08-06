@@ -108,6 +108,7 @@ namespace TechnicalInterview
         private static LowLevelKeyboardProc _proc = HookCallback;
 
         private AuthenticationService _authService;
+        private CameraCaptureWindow _currentCameraWindow;
 
         public MainWindow()
         {
@@ -782,6 +783,13 @@ namespace TechnicalInterview
 
         private async void LoginButton_Click(object sender, RoutedEventArgs e)
         {
+            // Disable the button to prevent multiple clicks
+            var loginButton = sender as Button;
+            if (loginButton != null)
+            {
+                loginButton.IsEnabled = false;
+            }
+
             string email = userIdTextBox.Text;
             string password = passwordBox.Password;
 
@@ -853,10 +861,23 @@ namespace TechnicalInterview
                     SetForegroundWindow(new WindowInteropHelper(this).Handle);
 
                     // Show the camera window as a non-modal window
-                    var cameraWindow = new CameraCaptureWindow(email);
-                    cameraWindow.Owner = this;
-                    cameraWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen; // Center the window
-                    cameraWindow.Show();
+                    // Check if a camera window is already open
+                    if (_currentCameraWindow != null && _currentCameraWindow.IsVisible)
+                    {
+                        // Bring existing window to front
+                        _currentCameraWindow.Activate();
+                        _currentCameraWindow.Focus();
+                        return;
+                    }
+
+                    _currentCameraWindow = new CameraCaptureWindow(email);
+                    _currentCameraWindow.Owner = this;
+                    _currentCameraWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen; // Center the window
+                    
+                    // Handle window closing to clear the reference
+                    _currentCameraWindow.Closed += (s, args) => _currentCameraWindow = null;
+                    
+                    _currentCameraWindow.Show();
 
                     // Ensure main window stays on top after camera window is shown
                     Dispatcher.Invoke(new Action(() =>
@@ -881,6 +902,14 @@ namespace TechnicalInterview
                 errorMessage.Text = "An error occurred during login. Please try again.";
                 errorMessage.Visibility = Visibility.Visible;
                 Console.WriteLine($"Login error: {ex.Message}");
+            }
+            finally
+            {
+                // Re-enable the button
+                if (loginButton != null)
+                {
+                    loginButton.IsEnabled = true;
+                }
             }
         }
 
@@ -948,7 +977,33 @@ namespace TechnicalInterview
 
         private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            // Block common shortcuts
+            // Allow copy-paste shortcuts (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A)
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                if (e.Key == Key.C || e.Key == Key.V || e.Key == Key.X || e.Key == Key.A)
+                {
+                    // Allow these shortcuts to pass through
+                    return;
+                }
+            }
+
+            // Allow Win+V for clipboard access
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.V)
+            {
+                // Allow Win+V to pass through for clipboard access
+                e.Handled = false;
+                return;
+            }
+
+            // Allow Win+Down for minimize
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.Down)
+            {
+                // Allow Win+Down to pass through for minimize
+                e.Handled = false;
+                return;
+            }
+
+            // Block other common shortcuts
             if (
                 (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control ||
                 (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt ||
@@ -983,8 +1038,9 @@ namespace TechnicalInterview
 
         private void Window_StateChanged(object sender, EventArgs e)
         {
-            if (this.WindowState == WindowState.Minimized)
-                this.Close(); // <-- Remove this if present
+            // Allow minimizing - don't auto-close
+            // if (this.WindowState == WindowState.Minimized)
+            //     this.Close();
         }
 
         private void UserIdTextBox_KeyDown(object sender, KeyEventArgs e)

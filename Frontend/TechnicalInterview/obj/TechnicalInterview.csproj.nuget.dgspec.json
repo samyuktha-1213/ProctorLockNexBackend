@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Documents\\V2SEB\\TechnicalInterview\\TechnicalInterview.csproj": {}
+    "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Desktop\\AiInterview\\ProctorLockExamNex\\Frontend\\TechnicalInterview\\TechnicalInterview.csproj": {}
   },
   "projects": {
-    "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Documents\\V2SEB\\HRInterview\\HRInterview.csproj": {
+    "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Desktop\\AiInterview\\ProctorLockExamNex\\Frontend\\HRInterview\\HRInterview.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Documents\\V2SEB\\HRInterview\\HRInterview.csproj",
+        "projectUniqueName": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Desktop\\AiInterview\\ProctorLockExamNex\\Frontend\\HRInterview\\HRInterview.csproj",
         "projectName": "HRInterview",
-        "projectPath": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Documents\\V2SEB\\HRInterview\\HRInterview.csproj",
+        "projectPath": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Desktop\\AiInterview\\ProctorLockExamNex\\Frontend\\HRInterview\\HRInterview.csproj",
         "packagesPath": "C:\\Users\\Anshu Konda\\.nuget\\packages\\",
-        "outputPath": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Documents\\V2SEB\\HRInterview\\obj\\",
+        "outputPath": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Desktop\\AiInterview\\ProctorLockExamNex\\Frontend\\HRInterview\\obj\\",
         "projectStyle": "PackageReference",
         "fallbackFolders": [
           "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
@@ -68,7 +68,7 @@
             },
             "NAudio": {
               "target": "Package",
-              "version": "[2.2.1, )"
+              "version": "[2.1.0, )"
             },
             "NAudio.Lame": {
               "target": "Package",
@@ -110,14 +110,14 @@
         }
       }
     },
-    "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Documents\\V2SEB\\TechnicalInterview\\TechnicalInterview.csproj": {
+    "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Desktop\\AiInterview\\ProctorLockExamNex\\Frontend\\TechnicalInterview\\TechnicalInterview.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Documents\\V2SEB\\TechnicalInterview\\TechnicalInterview.csproj",
+        "projectUniqueName": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Desktop\\AiInterview\\ProctorLockExamNex\\Frontend\\TechnicalInterview\\TechnicalInterview.csproj",
         "projectName": "TechnicalInterview",
-        "projectPath": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Documents\\V2SEB\\TechnicalInterview\\TechnicalInterview.csproj",
+        "projectPath": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Desktop\\AiInterview\\ProctorLockExamNex\\Frontend\\TechnicalInterview\\TechnicalInterview.csproj",
         "packagesPath": "C:\\Users\\Anshu Konda\\.nuget\\packages\\",
-        "outputPath": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Documents\\V2SEB\\TechnicalInterview\\obj\\",
+        "outputPath": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Desktop\\AiInterview\\ProctorLockExamNex\\Frontend\\TechnicalInterview\\obj\\",
         "projectStyle": "PackageReference",
         "fallbackFolders": [
           "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
@@ -139,8 +139,8 @@
           "net8.0-windows7.0": {
             "targetAlias": "net8.0-windows",
             "projectReferences": {
-              "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Documents\\V2SEB\\HRInterview\\HRInterview.csproj": {
-                "projectPath": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Documents\\V2SEB\\HRInterview\\HRInterview.csproj"
+              "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Desktop\\AiInterview\\ProctorLockExamNex\\Frontend\\HRInterview\\HRInterview.csproj": {
+                "projectPath": "C:\\Users\\Anshu Konda\\OneDrive - Nexnora Technologies Private Limited\\Desktop\\AiInterview\\ProctorLockExamNex\\Frontend\\HRInterview\\HRInterview.csproj"
               }
             }
           }

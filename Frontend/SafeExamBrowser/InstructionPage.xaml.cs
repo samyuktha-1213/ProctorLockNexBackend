@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Windows;
 using System.Windows.Input;
 using AForge.Video.DirectShow;
@@ -12,6 +12,7 @@ using MediaColor = System.Windows.Media.Color;
 using System.Runtime.InteropServices;
 using System.Linq;
 using System.Windows.Threading;
+using SafeExamBrowser.Services;
 
 namespace SafeExamBrowser
 {
@@ -20,17 +21,53 @@ namespace SafeExamBrowser
         private bool isAdmin = false;
         private string username;
         private VideoCaptureDevice videoSource;
+        private AuthenticationService _authService;
         private const int VK_SNAPSHOT = 0x2C;
         private const int SC_PRINTSCREEN = 0x0001;
         private const int WM_SYSCOMMAND = 0x0112;
+        private bool isStartingExam = false; // Flag to track legitimate exam start
 
-        public InstructionPage(bool isAdmin, string username)
+        public InstructionPage(bool isAdmin, string username, AuthenticationService authService)
         {
-            InitializeComponent();
             this.isAdmin = isAdmin;
             this.username = username;
+            this._authService = authService;
+            
+            Console.WriteLine($"InstructionPage.Constructor: Called with authService: {(authService != null ? "NOT NULL" : "NULL")}");
+            if (authService != null)
+            {
+                var userId = authService.GetCurrentUserId();
+                var token = authService.GetCurrentToken();
+                Console.WriteLine($"InstructionPage.Constructor: authService has UserId: {userId}, Token: {(token != null ? "Present" : "NULL")}");
+            }
+            
+            InitializeComponent();
+            
+            // Set window properties
+            this.WindowState = WindowState.Maximized;
+            this.WindowStyle = WindowStyle.None;
+            this.ResizeMode = ResizeMode.NoResize;
+            this.Topmost = true;
+            
+            // Add event handlers
+            this.Loaded += InstructionPage_Loaded;
+            this.Closing += InstructionPage_Closing;
             this.PreviewKeyDown += InstructionPage_PreviewKeyDown;
             
+            // Attach custom scroll handler for smooth scrolling (matching TechnicalInterview111)
+            this.Loaded += (s, e) =>
+            {
+                var scrollViewer = FindVisualChild<ScrollViewer>(this);
+                if (scrollViewer != null)
+                    scrollViewer.PreviewMouseWheel += CustomScrollViewer_PreviewMouseWheel;
+            };
+            
+            // Initialize camera devices
+            // InitializeDevices();
+        }
+
+        private void InstructionPage_Loaded(object sender, RoutedEventArgs e)
+        {
             // Request permissions immediately after window creation
             Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -38,10 +75,21 @@ namespace SafeExamBrowser
             }), DispatcherPriority.Loaded);
         }
 
-        private void InstructionPage_Loaded(object sender, RoutedEventArgs e)
+        private void InstructionPage_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
-            // Remove direct device initialization from here
-            // It will be called from RequestPermissions after permission is granted
+            try
+            {
+                // Stop camera if running
+                if (videoSource != null && videoSource.IsRunning)
+                {
+                    videoSource.SignalToStop();
+                    videoSource.WaitForStop();
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error stopping camera: {ex.Message}");
+            }
         }
 
         private void RequestPermissions()
@@ -106,13 +154,13 @@ namespace SafeExamBrowser
                     {
                         videoSource.Start();
                         cameraAccessCheckbox.IsChecked = true;
-                        cameraAccessCheckbox.Content = "Camera is working and accessible ✓";
+                        cameraAccessCheckbox.Content = "Camera is working and accessible âœ“";
                     }
                     catch (Exception)
                     {
                         // Permission denied or device error
                         cameraAccessCheckbox.IsChecked = false;
-                        cameraAccessCheckbox.Content = "Camera access denied ❌";
+                        cameraAccessCheckbox.Content = "Camera access denied âŒ";
                         MessageBox.Show("Camera access was denied. Please allow camera access to continue.",
                             "Camera Access Required", MessageBoxButton.OK, MessageBoxImage.Warning);
                         // Retry permission
@@ -129,7 +177,7 @@ namespace SafeExamBrowser
                 else
                 {
                     cameraAccessCheckbox.IsChecked = false;
-                    cameraAccessCheckbox.Content = "Camera access denied ❌";
+                    cameraAccessCheckbox.Content = "Camera access denied âŒ";
                     MessageBox.Show("No camera devices found.", "Camera Error", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
 
@@ -138,12 +186,12 @@ namespace SafeExamBrowser
                 if (audioDevices.Count > 0)
                 {
                     microphoneAccessCheckbox.IsChecked = true;
-                    microphoneAccessCheckbox.Content = "Microphone is working and accessible ✓";
+                    microphoneAccessCheckbox.Content = "Microphone is working and accessible âœ“";
                 }
                 else
                 {
                     microphoneAccessCheckbox.IsChecked = false;
-                    microphoneAccessCheckbox.Content = "Microphone access denied ❌";
+                    microphoneAccessCheckbox.Content = "Microphone access denied âŒ";
                     MessageBox.Show("No microphone devices found.", "Microphone Error", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
             }
@@ -151,8 +199,8 @@ namespace SafeExamBrowser
             {
                 cameraAccessCheckbox.IsChecked = false;
                 microphoneAccessCheckbox.IsChecked = false;
-                cameraAccessCheckbox.Content = "Camera access denied ❌";
-                microphoneAccessCheckbox.Content = "Microphone access denied ❌";
+                cameraAccessCheckbox.Content = "Camera access denied âŒ";
+                microphoneAccessCheckbox.Content = "Microphone access denied âŒ";
                 MessageBox.Show($"Error initializing devices: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
@@ -162,45 +210,79 @@ namespace SafeExamBrowser
             // We don't need to display the camera feed on the instruction page
             // Just keep the camera running for verification
         }
+        
+        private void confirmationCheckbox_Checked(object sender, RoutedEventArgs e)
+{
+    startExamButton.IsEnabled = true;
+}
+
+private void confirmationCheckbox_Unchecked(object sender, RoutedEventArgs e)
+{
+    startExamButton.IsEnabled = false;
+}
 
         private void StartExam_Click(object sender, RoutedEventArgs e)
         {
-            // Check if all required devices are available
-            if (!cameraAccessCheckbox.IsChecked ?? false)
+            try
             {
-                MessageBox.Show("Camera is required but not available. Please connect a camera and restart the application.", 
-                              "Camera Required", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
+                Console.WriteLine($"InstructionPage.StartExam_Click: Starting exam...");
+                Console.WriteLine($"InstructionPage.StartExam_Click: _authService is: {(_authService != null ? "NOT NULL" : "NULL")}");
+                
+                // Set flag to indicate legitimate exam start
+                isStartingExam = true;
+                
+                // Stop camera if running
+                if (videoSource != null && videoSource.IsRunning)
+                {
+                    videoSource.SignalToStop();
+                    videoSource.WaitForStop();
+                }
 
-            if (!microphoneAccessCheckbox.IsChecked ?? false)
+                // Set the AuthenticationService in ExamPage before creating it
+                Console.WriteLine($"InstructionPage.StartExam_Click: Calling ExamPage.SetAuthenticationService...");
+                ExamPage.SetAuthenticationService(_authService);
+                Console.WriteLine($"InstructionPage.StartExam_Click: ExamPage.SetAuthenticationService completed");
+                
+                var examPage = new ExamPage();
+                examPage.Show();
+                this.Close();
+            }
+            catch (Exception ex)
             {
-                MessageBox.Show("Microphone is required but not available. Please connect a microphone and restart the application.", 
-                              "Microphone Required", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
+                Console.WriteLine($"InstructionPage.StartExam_Click: Error: {ex.Message}");
+                MessageBox.Show($"Error starting exam: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
-
-            // Check if user has confirmed reading the instructions
-            if (!confirmationCheckbox.IsChecked ?? false)
-            {
-                MessageBox.Show("Please confirm that you have read and understood all the instructions.", 
-                              "Confirmation Required", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            if (videoSource != null && videoSource.IsRunning)
-            {
-                videoSource.SignalToStop();
-                videoSource.WaitForStop();
-            }
-
-            var examPage = new ExamPage();
-            examPage.Show();
-            this.Close();
         }
 
         private void InstructionPage_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            // Allow copy-paste shortcuts (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A)
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                if (e.Key == Key.C || e.Key == Key.V || e.Key == Key.X || e.Key == Key.A)
+                {
+                    // Allow these shortcuts to pass through
+                    return;
+                }
+            }
+
+            // Allow Win+V for clipboard access
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.V)
+            {
+                // Allow Win+V to pass through for clipboard access
+                e.Handled = false;
+                return;
+            }
+
+            // Allow Win+Down for minimize
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.Down)
+            {
+                // Allow Win+Down to pass through for minimize
+                e.Handled = false;
+                return;
+            }
+
+            // Allow admin escape
             if (isAdmin && e.Key == Key.Escape)
             {
                 if (videoSource != null && videoSource.IsRunning)
@@ -209,6 +291,25 @@ namespace SafeExamBrowser
                     videoSource.WaitForStop();
                 }
                 this.Close();
+                return;
+            }
+
+            // Block other common shortcuts
+            if (
+                (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control ||
+                (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt ||
+                (Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows
+            )
+            {
+                e.Handled = true;
+            }
+
+            // Block specific keys
+            if (e.Key == Key.System || e.Key == Key.LeftAlt || e.Key == Key.RightAlt ||
+                e.Key == Key.LeftCtrl || e.Key == Key.RightCtrl ||
+                e.Key == Key.LWin || e.Key == Key.RWin)
+            {
+                e.Handled = true;
             }
         }
 
@@ -259,8 +360,8 @@ namespace SafeExamBrowser
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
-            // Only allow closing through admin exit
-            if (adminPasswordBox.Password != "admin123")
+            // Allow closing if exam is being started legitimately or admin exit is used
+            if (!isStartingExam && adminPasswordBox.Password != "admin123")
             {
                 e.Cancel = true;
                 MessageBox.Show("You cannot close the window during the exam. Please use the admin exit if you are an administrator.", 
@@ -292,6 +393,32 @@ namespace SafeExamBrowser
                     ip.videoSource = null;
                 }
             }
+        }
+
+        private void CustomScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            var scrollViewer = sender as ScrollViewer;
+            if (scrollViewer != null)
+            {
+                double scrollAmount = e.Delta > 0 ? -16 : 16;
+                scrollViewer.ScrollToVerticalOffset(scrollViewer.VerticalOffset + scrollAmount);
+                e.Handled = true;
+            }
+        }
+
+        // Helper to find the ScrollViewer in the visual tree
+        private static T FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if (child is T tChild)
+                    return tChild;
+                var result = FindVisualChild<T>(child);
+                if (result != null)
+                    return result;
+            }
+            return null;
         }
     }
 } 

@@ -21,11 +21,11 @@ namespace SafeExamBrowser
             {
                 base.OnStartup(e);
                 
-                // Only show MainWindow if no other window is set as main window and we're not shutting down
+                // Show WelcomePage first instead of MainWindow
                 if (Application.Current.MainWindow == null && !isShuttingDown)
                 {
-                    var window = new MainWindow();
-                    window.Show();
+                    var welcomePage = new WelcomePage();
+                    welcomePage.Show();
                 }
             }
             catch (Exception ex)

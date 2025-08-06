@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Windows;
@@ -7,6 +8,7 @@ using System.Windows.Threading;
 using AForge.Video.DirectShow;
 using System.Windows.Media.Imaging;
 using System.Drawing;
+using WpfImage = System.Windows.Controls.Image;
 using System.Windows.Interop;
 using System.Runtime.InteropServices;
 using System.Collections.ObjectModel;
@@ -15,7 +17,18 @@ using System.Windows.Media;
 using System.Globalization;
 using System.Windows.Data;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using SafeExamBrowser.Services;
+using System.IO;
+using SafeExamBrowser.Models;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using SafeExamBrowser.Services;
+using System.IO;
+using SafeExamBrowser.Models;
 
 namespace SafeExamBrowser
 {
@@ -24,8 +37,6 @@ namespace SafeExamBrowser
         private DispatcherTimer examTimer;
         private TimeSpan remainingTime;
         private int currentQuestionIndex = 0;
-        private List<QuestionBase> questions;
-        private List<int> userAnswers;
         private VideoCaptureDevice videoSource;
         private FilterInfoCollection videoDevices;
         private Bitmap latestFrame;
@@ -35,15 +46,326 @@ namespace SafeExamBrowser
         private bool _isSubmitting = false;
         private object _submitLock = new object(); // Lock object for thread safety
         private bool _isBreakTransition = false; // Flag to prevent closing during break transitions
+        private bool _isExiting = false; // Flag to allow closing when user is intentionally exiting
+        private AptitudeService _aptitudeService; // HTTP client for aptitude questions
+        private TechnicalService _technicalService; // HTTP client for technical questions
+        private CodingService _codingService; // HTTP client for coding questions
+
+        // Separate question lists to prevent mixing
+        private List<McqQuestion> aptitudeQuestions;
+        private List<McqQuestion> technicalQuestions;
+        private List<CodingQuestion> codingQuestions;
+        private List<int> aptitudeUserAnswers;
+        private List<int> technicalUserAnswers;
+        private List<int> codingUserAnswers;
+        private HashSet<int> visitedCodingQuestions = new HashSet<int>(); // Track visited coding questions
+
+        // Add static AuthenticationService instance
+        private static AuthenticationService _authService;
 
         // Add a property for the sidebar header
         public string SidebarHeader { get; set; }
+
+        // WebSocket related fields
+        private ClientWebSocket webSocket;
+        private CancellationTokenSource webSocketCancellationToken;
+        private bool isWebSocketConnected = false;
+        private string currentUserId;
+        private const int MAX_VIOLATIONS = 555;
+        private int currentViolationCount = 0;
+        
+        // Frame sending timing control
+        private DateTime lastFrameSentTime = DateTime.MinValue;
+        private readonly TimeSpan frameSendInterval = TimeSpan.FromSeconds(5);
+
+        // Static method to set AuthenticationService instance
+        public static void SetAuthenticationService(AuthenticationService authService)
+        {
+            Console.WriteLine($"ExamPage.SetAuthenticationService: Called with authService: {(authService != null ? "NOT NULL" : "NULL")}");
+            if (authService != null)
+            {
+                var userId = authService.GetCurrentUserId();
+                var token = authService.GetCurrentToken();
+                Console.WriteLine($"ExamPage.SetAuthenticationService: authService has UserId: {userId}, Token: {(token != null ? "Present" : "NULL")}");
+            }
+            _authService = authService;
+            Console.WriteLine($"ExamPage.SetAuthenticationService: _authService set to: {(_authService != null ? "NOT NULL" : "NULL")}");
+            // Update all services with the latest credentials
+            UpdateServiceCredentialsFromAuthStatic();
+        }
+
+        // Static helper to update credentials for all ExamPage instances (if needed)
+        private static void UpdateServiceCredentialsFromAuthStatic()
+        {
+            // This is a static context, so we can't access instance fields directly.
+            // If you have a singleton or global instance, update it here.
+            // Otherwise, rely on the instance method in the constructor.
+        }
+
+        // Instance method to update all services with the latest credentials
+        private void UpdateServiceCredentialsFromAuth()
+        {
+            if (_authService != null)
+            {
+                var userId = _authService.GetCurrentUserId();
+                var token = _authService.GetCurrentToken();
+                Console.WriteLine($"ExamPage.UpdateServiceCredentialsFromAuth: Setting credentials for all services. UserId: {userId}, Token: {(token != null ? "Present" : "NULL")}");
+                _aptitudeService?.SetUserCredentials(userId, token);
+                _technicalService?.SetUserCredentials(userId, token);
+                _codingService?.SetUserCredentials(userId, token);
+            }
+            else
+            {
+                Console.WriteLine("ExamPage.UpdateServiceCredentialsFromAuth: _authService is null!");
+            }
+        }
+
+        // WebSocket connection methods
+        private async Task InitializeWebSocketConnection()
+        {
+            try
+            {
+                if (_authService == null)
+                {
+                    Console.WriteLine("WebSocket: Authentication service is null, cannot connect");
+                    return;
+                }
+
+                currentUserId = _authService.GetCurrentUserId();
+                if (string.IsNullOrEmpty(currentUserId))
+                {
+                    Console.WriteLine("WebSocket: User ID is null or empty, cannot connect");
+                    return;
+                }
+
+                webSocket = new ClientWebSocket();
+                webSocketCancellationToken = new CancellationTokenSource();
+
+                var uri = new Uri($"ws://localhost:5000/ws/proctor/{currentUserId}");
+                Console.WriteLine($"WebSocket: Attempting to connect to {uri}");
+
+                await webSocket.ConnectAsync(uri, webSocketCancellationToken.Token);
+                isWebSocketConnected = true;
+                Console.WriteLine("WebSocket: Connected successfully");
+
+                // Start listening for messages
+                _ = Task.Run(ReceiveWebSocketMessages, webSocketCancellationToken.Token);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"WebSocket: Connection failed: {ex.Message}");
+                isWebSocketConnected = false;
+            }
+        }
+
+        private async Task ReceiveWebSocketMessages()
+        {
+            var buffer = new byte[4096];
+            try
+            {
+                while (webSocket.State == WebSocketState.Open && !webSocketCancellationToken.Token.IsCancellationRequested)
+                {
+                    var result = await webSocket.ReceiveAsync(new ArraySegment<byte>(buffer), webSocketCancellationToken.Token);
+                    if (result.MessageType == WebSocketMessageType.Text)
+                    {
+                        var message = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                        await HandleWebSocketMessage(message);
+                    }
+                    else if (result.MessageType == WebSocketMessageType.Close)
+                    {
+                        Console.WriteLine("WebSocket: Received close message");
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"WebSocket: Error receiving messages: {ex.Message}");
+            }
+            finally
+            {
+                isWebSocketConnected = false;
+            }
+        }
+
+        private async Task HandleWebSocketMessage(string message)
+        {
+            try
+            {
+                Console.WriteLine($"SafeExamBrowser WebSocket: Processing message: {message}");
+                var jsonDoc = JsonDocument.Parse(message);
+                var root = jsonDoc.RootElement;
+
+                if (root.TryGetProperty("violation", out var violationElement))
+                {
+                    if (violationElement.ValueKind != JsonValueKind.Null)
+                    {
+                        var violation = violationElement.GetString();
+                        currentViolationCount = root.GetProperty("count").GetInt32();
+                        var round = root.GetProperty("round").GetString();
+                        var totalViolations = root.GetProperty("total_violations").GetInt32();
+                        
+                        Console.WriteLine($"SafeExamBrowser WebSocket: Violation detected: {violation}, count: {currentViolationCount}, round: {round}, total: {totalViolations}");
+                        
+                        await Dispatcher.InvokeAsync(() =>
+                        {
+                            ShowViolationWarning(violation, currentViolationCount, round, totalViolations);
+                        });
+
+                        if (currentViolationCount >= MAX_VIOLATIONS)
+                        {
+                            Console.WriteLine($"SafeExamBrowser WebSocket: Maximum violations reached ({currentViolationCount})");
+                            await Dispatcher.InvokeAsync(() =>
+                            {
+                                ShowTerminationWarning();
+                                TerminateExam();
+                            });
+                        }
+                    }
+                    else
+                    {
+                        var count = root.GetProperty("count").GetInt32();
+                        var round = root.GetProperty("round").GetString();
+                        var totalViolations = root.GetProperty("total_violations").GetInt32();
+                        Console.WriteLine($"SafeExamBrowser WebSocket: No violation, count: {count}, round: {round}, total: {totalViolations}");
+                    }
+                }
+                else if (root.TryGetProperty("termination", out var terminationElement))
+                {
+                    var terminationMessage = terminationElement.GetString();
+                    var round = root.GetProperty("round").GetString();
+                    var count = root.GetProperty("count").GetInt32();
+                    Console.WriteLine($"SafeExamBrowser WebSocket: Termination message: {terminationMessage}, round: {round}, count: {count}");
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        ShowTerminationWarning(terminationMessage);
+                        TerminateExam();
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"SafeExamBrowser WebSocket: Error handling message: {ex.Message}");
+            }
+        }
+
+        private void ShowViolationWarning(string violation, int count, string round, int totalViolations)
+        {
+            var message = $"Proctoring Violation Detected!\n\nViolation: {violation}\nRound: {round}\nRound Count: {count}/{MAX_VIOLATIONS}\nTotal Violations: {totalViolations}\n\nPlease return to proper exam position.";
+            MessageBox.Show(message, "Proctoring Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        private void ShowTerminationWarning(string message = null)
+        {
+            var terminationMessage = message ?? "Maximum violations reached. Exam terminated.";
+            MessageBox.Show(terminationMessage, "Exam Terminated", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+
+        private void TerminateExam()
+        {
+            try
+            {
+                // Stop the exam timer
+                if (examTimer != null && examTimer.IsEnabled)
+                {
+                    examTimer.Stop();
+                }
+
+                // Stop the camera
+                StopCamera();
+
+                // Close websocket connection
+                CloseWebSocketConnection();
+
+                // Disable all controls
+                DisableAllControls();
+
+                // Show final message
+                MessageBox.Show("Your exam has been terminated due to multiple proctoring violations. Please contact your administrator.", 
+                    "Exam Terminated", MessageBoxButton.OK, MessageBoxImage.Error);
+
+                // Close the application
+                Application.Current.Shutdown();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error terminating exam: {ex.Message}");
+                Application.Current.Shutdown();
+            }
+        }
+
+        private async void CloseWebSocketConnection()
+        {
+            try
+            {
+                if (webSocket != null && webSocket.State == WebSocketState.Open)
+                {
+                    await webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Exam terminated", CancellationToken.None);
+                }
+                webSocketCancellationToken?.Cancel();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error closing WebSocket connection: {ex.Message}");
+            }
+        }
+
+        private async Task SendFrameToWebSocket(Bitmap frame)
+        {
+            if (!isWebSocketConnected || webSocket?.State != WebSocketState.Open)
+            {
+                return;
+            }
+
+            try
+            {
+                // Convert bitmap to base64 string
+                using (var ms = new MemoryStream())
+                {
+                    frame.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+                    var imageBytes = ms.ToArray();
+                    var base64String = Convert.ToBase64String(imageBytes);
+
+                    var message = new { 
+                        frame = base64String,
+                        round = "round_1"  // SafeExamBrowser is Round 1
+                    };
+                    var jsonMessage = JsonSerializer.Serialize(message);
+                    var messageBytes = Encoding.UTF8.GetBytes(jsonMessage);
+
+                    await webSocket.SendAsync(new ArraySegment<byte>(messageBytes), WebSocketMessageType.Text, true, webSocketCancellationToken.Token);
+                    Console.WriteLine("SafeExamBrowser: Frame sent successfully for round_1");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error sending frame to WebSocket: {ex.Message}");
+            }
+        }
+        
+
 
         public ExamPage()
         {
             InitializeComponent();
             DataContext = this;
-            InitializeExam();
+            LogDebug("ExamPage constructor called");
+            try
+            {
+                _aptitudeService = new AptitudeService();
+                _technicalService = new TechnicalService();
+                _codingService = new CodingService();
+            }
+            catch (Exception ex)
+            {
+                LogDebug($"Failed to initialize services: {ex.Message}");
+                MessageBox.Show($"Failed to initialize connection to question server: {ex.Message}\n\nPlease check your internet connection and try again.",
+                    "Connection Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                Application.Current.Shutdown();
+                return;
+            }
+            UpdateServiceCredentialsFromAuth();
+            LogDebug("ExamPage: Updated service credentials from auth");
             this.Loaded += ExamPage_Loaded;
             this.PreviewKeyDown += ExamPage_PreviewKeyDown;
             
@@ -51,12 +373,237 @@ namespace SafeExamBrowser
             this.Opacity = 1.0;
         }
 
-        private void ExamPage_Loaded(object sender, RoutedEventArgs e)
+        private async void ExamPage_Loaded(object sender, RoutedEventArgs e)
         {
             InitializeCamera();
             InitializeExam();
             ForceRefreshSubmitButton(); // Ensure submit button is in correct state
+            
+            // Test backend connectivity
+            TestBackendConnectivity();
+
+            // Initialize WebSocket connection
+            await InitializeWebSocketConnection();
+            
+            // Ensure Exit Exam button is always accessible
+            EnsureExitExamButtonAccessible();
+            
+            // Set up periodic timer to ensure Exit Exam button accessibility
+            var buttonCheckTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(5) // Check every 5 seconds
+            };
+            buttonCheckTimer.Tick += (s, args) => EnsureExitExamButtonAccessible();
+            buttonCheckTimer.Start();
         }
+
+        private async void TestBackendConnectivity()
+        {
+            try
+            {
+                Console.WriteLine("🔍 Testing backend connectivity on ExamPage load...");
+                if (_aptitudeService != null)
+                {
+                    var isConnected = await _aptitudeService.TestBackendConnectionAsync();
+                    Console.WriteLine($"   Backend connectivity test result: {isConnected}");
+                }
+                else
+                {
+                    Console.WriteLine("❌ AptitudeService is null - cannot test connectivity");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"❌ Backend connectivity test error: {ex.Message}");
+            }
+        }
+
+        private async void TestSaveAnswerManually()
+        {
+            try
+            {
+                // Get the correct question list based on current section
+                List<McqQuestion> currentQuestions = null;
+                if (currentSection == 1) currentQuestions = aptitudeQuestions;
+                else if (currentSection == 2) currentQuestions = technicalQuestions;
+                else if (currentSection == 3) 
+                {
+                    // For coding section, we need to handle it differently since it uses CodingQuestion type
+                    // Just save the current answer and navigate
+                    await SaveCurrentAnswer();
+                    
+                    // Navigate to next coding question if not the last one
+                    if (currentQuestionIndex < codingQuestions.Count - 1)
+                    {
+                        Console.WriteLine($"TestSaveAnswerManually: Navigating to next coding question (from {currentQuestionIndex + 1} to {currentQuestionIndex + 2})");
+                        currentQuestionIndex++;
+                        await DisplayCurrentQuestionAsync();
+                        
+                        // MessageBox.Show($"Successfully saved answer for question {currentQuestionIndex} and moved to question {currentQuestionIndex + 1}", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        // This is the last coding question - don't navigate, just save
+                        MessageBox.Show($"Successfully saved answer for the last coding question ({currentQuestionIndex + 1}). Use 'Submit Section' to complete this section.", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    return;
+                }
+                
+                if (currentQuestions == null || currentQuestions.Count == 0)
+                {
+                    MessageBox.Show("No questions loaded for current section.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+                
+                if (currentQuestionIndex >= currentQuestions.Count)
+                {
+                    MessageBox.Show($"Question index {currentQuestionIndex} is out of range. Total questions: {currentQuestions.Count}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+                
+                var currentQuestion = currentQuestions[currentQuestionIndex];
+                Console.WriteLine($"TestSaveAnswerManually: Testing save for question {currentQuestionIndex + 1}");
+                Console.WriteLine($"   Question ID: {currentQuestion.BackendQuestionId}");
+                Console.WriteLine($"   Question Text: {currentQuestion.Text}");
+                Console.WriteLine($"   Current Section: {currentSection}");
+
+                // Get the actual user selection from the answer arrays
+                int userAnswer = -1;
+                string selectedOption = "No Answer";
+                
+                if (currentSection == 1 && currentQuestionIndex < aptitudeUserAnswers.Count)
+                {
+                    userAnswer = aptitudeUserAnswers[currentQuestionIndex];
+                }
+                else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
+                {
+                    userAnswer = technicalUserAnswers[currentQuestionIndex];
+                }
+                else
+                {
+                    MessageBox.Show("No answer selected for this question. Please select an option first.", "No Answer", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                // Convert answer index to option letter (0=A, 1=B, 2=C, 3=D)
+                switch (userAnswer)
+                {
+                    case 0: selectedOption = "A"; break;
+                    case 1: selectedOption = "B"; break;
+                    case 2: selectedOption = "C"; break;
+                    case 3: selectedOption = "D"; break;
+                    default: selectedOption = "No Answer"; break;
+                }
+
+                Console.WriteLine($"TestSaveAnswerManually: User selected option {selectedOption} (index: {userAnswer})");
+
+                // Save the actual user selection
+                bool success = false;
+                if (currentSection == 1)
+                {
+                    success = await _aptitudeService.SaveAnswerAsync(currentQuestion.BackendQuestionId, selectedOption);
+                }
+                else if (currentSection == 2)
+                {
+                    success = await _technicalService.SaveAnswerAsync(currentQuestion.BackendQuestionId, selectedOption);
+                }
+                
+                if (success)
+                {
+                    Console.WriteLine($"TestSaveAnswerManually: Successfully saved answer '{selectedOption}' for question {currentQuestionIndex + 1} in section {currentSection}");
+                    
+                    // Navigate to next question after successful save
+                    if (currentQuestionIndex < currentQuestions.Count - 1)
+                    {
+                        Console.WriteLine($"TestSaveAnswerManually: Navigating to next question (from {currentQuestionIndex + 1} to {currentQuestionIndex + 2})");
+                        currentQuestionIndex++;
+                        await DisplayCurrentQuestionAsync();
+                        
+                        // MessageBox.Show($"Successfully saved answer '{selectedOption}' for question {currentQuestionIndex} and moved to question {currentQuestionIndex + 1}", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        // This is the last question in the section - don't navigate, just save
+                        // MessageBox.Show($"Successfully saved answer '{selectedOption}' for the last question ({currentQuestionIndex + 1}) in section {currentSection}. Use 'Submit Section' to complete this section.", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                }
+                else
+                {
+                    MessageBox.Show($"Failed to save answer for question {currentQuestionIndex + 1} in section {currentSection}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error in TestSaveAnswerManually: {ex.Message}");
+                MessageBox.Show($"Error: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private async void TestSaveButton_Click(object sender, RoutedEventArgs e)
+        {
+            Console.WriteLine("🔘 TestSaveButton_Click: Save and Next / Submit Section button clicked!");
+            
+            // Check if this is the last question of the current section
+            bool isLastQuestion = false;
+            
+            if (currentSection == 1 && currentQuestionIndex == aptitudeQuestions?.Count - 1)
+            {
+                isLastQuestion = true;
+            }
+            else if (currentSection == 2 && currentQuestionIndex == technicalQuestions?.Count - 1)
+            {
+                isLastQuestion = true;
+            }
+            else if (currentSection == 3 && currentQuestionIndex == codingQuestions?.Count - 1)
+            {
+                isLastQuestion = true;
+            }
+            
+            if (isLastQuestion)
+            {
+                Console.WriteLine("🔘 TestSaveButton_Click: Last question - calling SubmitButton_Click logic");
+                
+                // For coding section, handle it like other sections (call verification and show break page)
+                if (currentSection == 3)
+                {
+                    Console.WriteLine("🔘 TestSaveButton_Click: CODING SECTION - Calling verification and showing break page");
+                    
+                    // Show break page immediately (like Aptitude and Technical sections)
+                    // The break page will handle the verification internally
+                    var breakPage = new BreakTimePage("coding", null); // Pass null to let break page handle verification
+                    breakPage.ShowDialog();
+                    
+                    // If passed, the exam is complete
+                    if (breakPage.DialogResult == true)
+                    {
+                        // User qualified - exam is complete
+                        if (examTimer != null && examTimer.IsEnabled) examTimer.Stop();
+                        StopCamera();
+                        Environment.Exit(0);
+                    }
+                    else
+                    {
+                        // User did not qualify, exit
+                        if (examTimer != null && examTimer.IsEnabled) examTimer.Stop();
+                        StopCamera();
+                        Environment.Exit(0);
+                    }
+                }
+                else
+                {
+                    // Call the submit logic for Aptitude and Technical sections
+                    SubmitButton_Click(sender, e);
+                }
+            }
+            else
+            {
+                Console.WriteLine("🔘 TestSaveButton_Click: Not last question - calling TestSaveAnswerManually");
+                // Call the save and next logic
+                TestSaveAnswerManually();
+            }
+        }
+
+
 
         private void InitializeCamera()
         {
@@ -85,7 +632,7 @@ namespace SafeExamBrowser
             }
         }
 
-        private void VideoSource_NewFrame(object sender, AForge.Video.NewFrameEventArgs eventArgs)
+        private async void VideoSource_NewFrame(object sender, AForge.Video.NewFrameEventArgs eventArgs)
         {
             if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1))
             {
@@ -100,6 +647,18 @@ namespace SafeExamBrowser
                 }
 
                 latestFrame = (Bitmap)eventArgs.Frame.Clone();
+                
+                // Send frame to WebSocket for proctoring analysis (every 5 seconds)
+                if (isWebSocketConnected && latestFrame != null)
+                {
+                    var now = DateTime.Now;
+                    if (now - lastFrameSentTime >= frameSendInterval)
+                    {
+                        lastFrameSentTime = now;
+                        _ = Task.Run(async () => await SendFrameToWebSocket(latestFrame));
+                    }
+                }
+
                 Dispatcher.Invoke(() =>
                 {
                     try
@@ -151,15 +710,19 @@ namespace SafeExamBrowser
             try
             {
                 Console.WriteLine("DEBUG: ShutdownApplication - START");
+                Console.WriteLine($"DEBUG: ShutdownApplication - _isExiting = {_isExiting}");
+                Console.WriteLine($"DEBUG: ShutdownApplication - _isSubmitting = {_isSubmitting}");
                 
                 // Stop the exam timer
                 if (examTimer != null && examTimer.IsEnabled)
                 {
                     examTimer.Stop();
+                    Console.WriteLine("DEBUG: ShutdownApplication - Exam timer stopped");
                 }
 
                 // Stop the camera
                 StopCamera();
+                Console.WriteLine("DEBUG: ShutdownApplication - Camera stopped");
 
                 // Set submitting flag to prevent any interference
                 lock (_submitLock)
@@ -181,6 +744,7 @@ namespace SafeExamBrowser
                         {
                             try
                             {
+                        Console.WriteLine($"DEBUG: ShutdownApplication - Closing window: {window.GetType().Name}");
                         window.Close();
                             }
                             catch (Exception ex)
@@ -190,14 +754,17 @@ namespace SafeExamBrowser
                 }
                 
                 // Force application shutdown immediately
+                Console.WriteLine("DEBUG: ShutdownApplication - Calling Application.Current.Shutdown()");
                 Application.Current.Shutdown();
                 
                 // If Application.Current.Shutdown() doesn't work, force exit
+                Console.WriteLine("DEBUG: ShutdownApplication - Calling Environment.Exit(0)");
                         Environment.Exit(0);
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"DEBUG: ShutdownApplication - Error: {ex.Message}");
+                Console.WriteLine($"DEBUG: ShutdownApplication - Stack trace: {ex.StackTrace}");
                 // Final fallback - force exit
                 Environment.Exit(0);
             }
@@ -205,12 +772,12 @@ namespace SafeExamBrowser
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
-            Console.WriteLine($"OnClosing: _isSubmitting = {_isSubmitting}, _isBreakTransition = {_isBreakTransition}, adminPassword = '{adminPasswordBox.Password}'");
+            Console.WriteLine($"OnClosing: _isSubmitting = {_isSubmitting}, _isBreakTransition = {_isBreakTransition}, _isExiting = {_isExiting}");
             
-            // Allow closing during break transitions or submission
-            if (_isBreakTransition || _isSubmitting)
+            // Allow closing during break transitions, submission, or intentional exit
+            if (_isBreakTransition || _isSubmitting || _isExiting)
             {
-                Console.WriteLine("OnClosing: Allowing close - break transition or submitting");
+                Console.WriteLine("OnClosing: Allowing close - break transition, submitting, or intentional exit");
                 try
                 {
                     StopCamera();
@@ -227,37 +794,13 @@ namespace SafeExamBrowser
                 return;
             }
             
-            // Only show popup and cancel close if not submitting AND admin password is not correct.
-            // During submission (_isSubmitting is true), this check is skipped.
-            // This also prevents the popup during application shutdown initiated by submit button,
-            // because submit button sets _isSubmitting to true before Application.Current.Shutdown().
-            if (!_isSubmitting && adminPasswordBox.Password != "admin123")
-            {
-                Console.WriteLine("OnClosing: Cancelling close - not submitting and not admin");
-                e.Cancel = true;
-                MessageBox.Show("You cannot close the window during the exam. Please use the admin exit if you are an administrator.", 
-                              "Warning", 
-                              MessageBoxButton.OK, 
-                              MessageBoxImage.Warning);
-                return;
-            }
-
-            Console.WriteLine("OnClosing: Allowing close - either submitting or admin");
-
-            // If we reach here, either submitting, admin, or application is shutting down, so allow close and perform cleanup.
-            try
-            {
-                StopCamera();
-                if (examTimer != null && examTimer.IsEnabled)
-                {
-                    examTimer.Stop();
-                }
-                Console.WriteLine("OnClosing: Cleanup completed successfully");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error during cleanup: {ex}");
-            }
+            // Prevent closing during exam unless submitting, break transition, or intentional exit
+            Console.WriteLine("OnClosing: Cancelling close - exam in progress");
+            e.Cancel = true;
+            MessageBox.Show("You cannot close the window during the exam.", 
+                          "Warning", 
+                          MessageBoxButton.OK, 
+                          MessageBoxImage.Warning);
         }
 
         private void StopCamera()
@@ -276,6 +819,13 @@ namespace SafeExamBrowser
                     latestFrame = null;
                 }
                 isCameraInitialized = false;
+
+                // Dispose HTTP clients
+                _aptitudeService?.Dispose();
+                _technicalService?.Dispose();
+
+                // Close WebSocket connection
+                CloseWebSocketConnection();
             }
             catch (Exception ex)
             {
@@ -292,13 +842,15 @@ namespace SafeExamBrowser
             examTimer.Tick += ExamTimer_Tick;
             examTimer.Start();
 
-            // Initialize questions
-            LoadQuestions();
-
-            // Show first question
-            DisplayCurrentQuestion();
+            // Initialize questions asynchronously
+            _ = LoadQuestionsAsync();
             
-            // Initialize sidebar to show only current section - use Dispatcher to ensure it happens after UI is ready
+            // Initialize sidebar immediately for aptitude section
+            Console.WriteLine("DEBUG: InitializeExam - Initializing sidebar for aptitude section");
+            currentSection = 1; // Ensure we start with aptitude section
+            UpdateSidebarVisibility();
+            
+            // Also ensure sidebar is properly set up after UI is ready
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 Console.WriteLine("DEBUG: InitializeExam - Calling UpdateSidebarVisibility after UI is ready");
@@ -306,8 +858,26 @@ namespace SafeExamBrowser
             }), DispatcherPriority.Loaded);
         }
 
-        private void LoadQuestions()
+        private async Task LoadQuestionsAsync()
         {
+            Console.WriteLine("LoadQuestionsAsync: Starting...");
+            
+            // First, check user's exam status to determine which section they should be in
+            UserExamStatus examStatus = null;
+            try
+            {
+                if (_authService != null)
+                {
+                    examStatus = await _authService.GetUserExamStatusAsync();
+                    Console.WriteLine($"LoadQuestionsAsync: User exam status - Started: {examStatus.exam_started}, Current Section: {examStatus.current_section}");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"LoadQuestionsAsync: Error getting exam status: {ex.Message}");
+                // Continue with default behavior if status check fails
+            }
+            
             // Create sections
             var sections = new List<SectionViewModel>
             {
@@ -350,412 +920,102 @@ namespace SafeExamBrowser
             // This prevents the initial data binding from overriding our section-specific visibility
             Console.WriteLine("DEBUG: LoadQuestions - Skipping initial ItemsSource binding");
 
-            // Initialize questions list with actual questions
-            questions = new List<QuestionBase>();
+            // Initialize separate question lists
+            aptitudeQuestions = new List<McqQuestion>();
+            technicalQuestions = new List<McqQuestion>();
+            codingQuestions = new List<CodingQuestion>();
+            aptitudeUserAnswers = new List<int>();
+            technicalUserAnswers = new List<int>();
+            codingUserAnswers = new List<int>();
             
-            // Add 25 Aptitude Questions
-            questions.Add(new McqQuestion
+            Console.WriteLine("LoadQuestionsAsync: Separate question lists initialized");
+            
+            // Clear any cached questions to ensure fresh data
+            if (_aptitudeService != null)
             {
-                Text = "If 8 workers can complete a project in 12 days working 6 hours per day, how many days will it take 6 workers to complete the same project working 8 hours per day?",
-                Options = new List<string> { "10 days", "12 days", "14 days", "16 days" },
-                CorrectAnswer = 1 // B) 12 days
-            });
-            questions.Add(new McqQuestion
+                _aptitudeService.ClearCache();
+            }
+            if (_technicalService != null)
             {
-                Text = "A train 150 meters long is running at 68 km/hr. How long will it take to cross a platform 250 meters long?",
-                Options = new List<string> { "20 seconds", "21.5 seconds", "22.5 seconds", "24 seconds" },
-                CorrectAnswer = 2 // C) 22.5 seconds
-            });
-            questions.Add(new McqQuestion
+                _technicalService.ClearCache();
+            }
+            if (_codingService != null)
             {
-                Text = "In a class of 50 students, 40% are girls. If 5 more girls join the class, what will be the new percentage of girls?",
-                Options = new List<string> { "44%", "45%", "46%", "48%" },
-                CorrectAnswer = 2 // C) 46%
-            });
-            questions.Add(new McqQuestion
+                _codingService.ClearCache();
+            }
+            
+            // Determine which section to start with based on exam status
+            int startingSection = 1; // Default to aptitude
+            if (examStatus != null)
             {
-                Text = "A shopkeeper bought 100 pens at ₹12 each. He sold 80% of them at ₹15 each and the rest at a discount of 25% on the selling price. What is his overall profit percentage?",
-                Options = new List<string> { "15%", "18%", "20%", "22%" },
-                CorrectAnswer = 2 // C) 20%
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What principal amount will earn ₹3600 as interest in 2 years at 6% per annum simple interest?",
-                Options = new List<string> { "₹30,000", "₹32,000", "₹36,000", "₹40,000" },
-                CorrectAnswer = 0 // A) ₹30,000
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "If 3:5 = x:40, what is the value of x?",
-                Options = new List<string> { "24", "25", "27", "28" },
-                CorrectAnswer = 0 // A) 24
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "The average age of a team of 11 players is 24 years. If the coach aged 38 years joins the team, what will be the new average age?",
-                Options = new List<string> { "25 years", "25.5 years", "26 years", "26.5 years" },
-                CorrectAnswer = 1 // B) 25.5 years
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Find the next number in the series: 3, 8, 15, 24, 35, ?",
-                Options = new List<string> { "45", "48", "50", "52" },
-                CorrectAnswer = 1 // B) 48
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "If COMPUTER is coded as RFUVQNPC, how will PRINTER be coded?",
-                Options = new List<string> { "QSJOUFQ", "SFUOJSQ", "QSJOUFS", "SFUOJSP" },
-                CorrectAnswer = 2 // C) QSJOUFS
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "A man said to a lady, \"Your mother's husband's sister is my aunt.\" How is the lady related to the man?",
-                Options = new List<string> { "Cousin", "Sister", "Niece", "Aunt" },
-                CorrectAnswer = 0 // A) Cousin
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Walking 50m towards South from my home, I turned right and walked 30m. Then I turned right again and walked 50m. How far am I from my home?",
-                Options = new List<string> { "30m", "50m", "80m", "130m" },
-                CorrectAnswer = 0 // A) 30m
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Book : Pages :: Tree : ?",
-                Options = new List<string> { "Branches", "Leaves", "Fruits", "Roots" },
-                CorrectAnswer = 1 // B) Leaves
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Arrange in logical sequence: 1. Graduation 2. Job 3. School 4. Birth 5. College",
-                Options = new List<string> { "4,3,1,5,2", "4,3,5,1,2", "4,1,3,5,2", "4,2,3,5,1" },
-                CorrectAnswer = 1 // B) 4,3,5,1,2
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Statement:\nAll cats are animals. Some animals are wild.\n\n" +
-                      "Conclusions:\nI. Some cats are wild.\nII. All wild beings are cats.",
-                Options = new List<string> { "Only I follows", "Only II follows", "Both I and II follow", "Neither I nor II follows" },
-                CorrectAnswer = 3 // D) Neither follows
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What comes next in the pattern? AZ, BY, CX, DW, ?",
-                Options = new List<string> { "EV", "VE", "FU", "UF" },
-                CorrectAnswer = 0 // A) EV
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "BENEVOLENT is most similar to:",
-                Options = new List<string> { "Beneficial", "Kindly", "Generous", "Hostile" },
-                CorrectAnswer = 1 // B) Kindly
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "ACQUIESCE is opposite to:",
-                Options = new List<string> { "Resist", "Accept", "Agree", "Consent" },
-                CorrectAnswer = 0 // A) Resist
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "The company announced (A)/ that they were going (B)/ to launch a new product (C)/ in the next weeks (D)",
-                Options = new List<string> { "A", "B", "C", "D" },
-                CorrectAnswer = 3 // D) Error in "in the next weeks"
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "The project was completed _______ schedule, but _______ budget.",
-                Options = new List<string> { "on, above", "before, within", "on, within", "before, above" },
-                CorrectAnswer = 0 // A) on, above
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Passage: The advent of artificial intelligence has transformed various industries, from healthcare to transportation. While AI offers numerous benefits, it also raises ethical concerns about privacy and job displacement.\n\nWhat is the main theme of the passage?",
-                Options = new List<string> { "Benefits of AI in healthcare", "Impact of AI on transportation", "Dual nature of AI's impact", "Ethical concerns about AI" },
-                CorrectAnswer = 2 // C) Dual nature of AI's impact
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Monthly Sales Data (in units):\n\n" +
-                      "     Jan: 120     |     Feb: 150     |     Mar: 180\n" +
-                      "     Apr: 140     |     May: 200     |     Jun: 160\n\n" +
-                      "Question: What was the average monthly sale for the first quarter (Jan-Mar)?",
-                Options = new List<string> { "140", "150", "160", "170" },
-                CorrectAnswer = 1 // B) 150
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Monthly Sales Data (in units):\n\n" +
-                      "     Jan: 120     |     Feb: 150     |     Mar: 180\n" +
-                      "     Apr: 140     |     May: 200     |     Jun: 160\n\n" +
-                      "Question: What was the percentage increase in sales from January to May?",
-                Options = new List<string> { "60%", "66.67%", "70%", "75%" },
-                CorrectAnswer = 1 // B) 66.67%
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Monthly Sales Data (in units):\n\n" +
-                      "     Jan: 120     |     Feb: 150     |     Mar: 180\n" +
-                      "     Apr: 140     |     May: 200     |     Jun: 160\n\n" +
-                      "Question: In which month was the highest month-to-month percentage increase recorded?",
-                Options = new List<string> { "February", "March", "May", "June" },
-                CorrectAnswer = 0 // A) February - 25% increase
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Monthly Sales Data (in units):\n\n" +
-                      "     Jan: 120     |     Feb: 150     |     Mar: 180\n" +
-                      "     Apr: 140     |     May: 200     |     Jun: 160\n\n" +
-                      "Question: How many months showed sales above the 6-month average?",
-                Options = new List<string> { "2", "3", "4", "5" },
-                CorrectAnswer = 1 // B) 3 months
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Monthly Sales Data (in units):\n\n" +
-                      "     Jan: 120     |     Feb: 150     |     Mar: 180\n" +
-                      "     Apr: 140     |     May: 200     |     Jun: 160\n\n" +
-                      "Question: If the trend continues, what would be the expected sales for July?",
-                Options = new List<string> { "170", "180", "190", "200" },
-                CorrectAnswer = 1 // B) 180
-            });
+                startingSection = examStatus.current_section;
+                currentSection = startingSection;
+                Console.WriteLine($"LoadQuestionsAsync: Setting starting section to {startingSection} based on exam status");
+            }
+            await Dispatcher.Invoke(async () =>
+{
+    switch (currentSection)
+    {
+        case 1:
+            sectionHeaderText.Text = "Aptitude Section";
+            break;
+        case 2:
+            sectionHeaderText.Text = "Technical Section";
+            break;
+        case 3:
+            sectionHeaderText.Text = "Coding Section";
+            break;
+        default:
+            sectionHeaderText.Text = "Aptitude Section";
+            break;
+    }
+});
 
-            // Add 25 Technical Questions
-            questions.Add(new McqQuestion
+            // Fetch questions based on starting section
+            if (startingSection == 1)
             {
-                Text = "Which of the following is NOT a valid data type in Python?",
-                Options = new List<string> { "list", "tuple", "array", "dictionary" },
-                CorrectAnswer = 2 // array
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the time complexity of binary search?",
-                Options = new List<string> { "O(1)", "O(log n)", "O(n)", "O(n log n)" },
-                CorrectAnswer = 1 // O(log n)
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which HTTP method is used to create a new resource?",
-                Options = new List<string> { "GET", "POST", "PUT", "DELETE" },
-                CorrectAnswer = 1 // POST
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the primary purpose of a foreign key in a database?",
-                Options = new List<string> { 
-                    "To ensure data uniqueness",
-                    "To establish relationships between tables",
-                    "To improve query performance",
-                    "To encrypt sensitive data"
-                },
-                CorrectAnswer = 1 // To establish relationships between tables
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which of the following is NOT a valid JavaScript variable declaration?",
-                Options = new List<string> { "let x = 5;", "const x = 5;", "var x = 5;", "variable x = 5;" },
-                CorrectAnswer = 3 // variable x = 5;
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the output of 'print(type([]))' in Python?",
-                Options = new List<string> { "<class 'array'>", "<class 'list'>", "<class 'tuple'>", "<class 'set'>" },
-                CorrectAnswer = 1 // <class 'list'>
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which of the following is NOT a valid CSS selector?",
-                Options = new List<string> { "#id", ".class", "@element", "element" },
-                CorrectAnswer = 2 // @element
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the purpose of the 'git merge' command?",
-                Options = new List<string> { 
-                    "To create a new branch",
-                    "To combine changes from different branches",
-                    "To delete a branch",
-                    "To push changes to remote repository"
-                },
-                CorrectAnswer = 1 // To combine changes from different branches
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which of the following is NOT a valid SQL aggregate function?",
-                Options = new List<string> { "COUNT", "SUM", "AVERAGE", "MAX" },
-                CorrectAnswer = 2 // AVERAGE
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the purpose of the 'finally' block in a try-catch statement?",
-                Options = new List<string> { 
-                    "To handle exceptions",
-                    "To execute code regardless of whether an exception occurs",
-                    "To define custom exceptions",
-                    "To skip exception handling"
-                },
-                CorrectAnswer = 1 // To execute code regardless of whether an exception occurs
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which of the following is NOT a valid HTTP status code?",
-                Options = new List<string> { "200", "404", "500", "999" },
-                CorrectAnswer = 3 // 999
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the purpose of the 'this' keyword in JavaScript?",
-                Options = new List<string> { 
-                    "To create a new object",
-                    "To refer to the current object",
-                    "To declare a variable",
-                    "To define a function"
-                },
-                CorrectAnswer = 1 // To refer to the current object
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which of the following is NOT a valid Python list method?",
-                Options = new List<string> { "append()", "insert()", "add()", "remove()" },
-                CorrectAnswer = 2 // add()
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the purpose of the 'async' keyword in JavaScript?",
-                Options = new List<string> { 
-                    "To create a synchronous function",
-                    "To create an asynchronous function",
-                    "To pause execution",
-                    "To terminate execution"
-                },
-                CorrectAnswer = 1 // To create an asynchronous function
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which of the following is NOT a valid database normalization form?",
-                Options = new List<string> { "1NF", "2NF", "3NF", "4NF" },
-                CorrectAnswer = 3 // 4NF
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the purpose of the 'virtual' keyword in C++?",
-                Options = new List<string> { 
-                    "To create a virtual machine",
-                    "To enable polymorphism",
-                    "To allocate memory",
-                    "To declare a constant"
-                },
-                CorrectAnswer = 1 // To enable polymorphism
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which of the following is NOT a valid HTML5 semantic element?",
-                Options = new List<string> { "<header>", "<footer>", "<content>", "<nav>" },
-                CorrectAnswer = 2 // <content>
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the purpose of the 'volatile' keyword in Java?",
-                Options = new List<string> { 
-                    "To make a variable constant",
-                    "To ensure thread safety",
-                    "To improve performance",
-                    "To enable garbage collection"
-                },
-                CorrectAnswer = 1 // To ensure thread safety
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which of the following is NOT a valid design pattern?",
-                Options = new List<string> { "Singleton", "Factory", "Builder", "Compiler" },
-                CorrectAnswer = 3 // Compiler
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the purpose of the 'yield' keyword in Python?",
-                Options = new List<string> { 
-                    "To stop execution",
-                    "To create a generator function",
-                    "To handle exceptions",
-                    "To define a class"
-                },
-                CorrectAnswer = 1 // To create a generator function
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which of the following is NOT a valid REST API method?",
-                Options = new List<string> { "GET", "POST", "UPDATE", "DELETE" },
-                CorrectAnswer = 2 // UPDATE
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the purpose of the 'static' keyword in Java?",
-                Options = new List<string> { 
-                    "To create a static website",
-                    "To make a member belong to the class rather than instances",
-                    "To prevent inheritance",
-                    "To make a method asynchronous"
-                },
-                CorrectAnswer = 1 // To make a member belong to the class rather than instances
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which of the following is NOT a valid Git command?",
-                Options = new List<string> { "git commit", "git push", "git save", "git pull" },
-                CorrectAnswer = 2 // git save
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "What is the purpose of the 'interface' keyword in Java?",
-                Options = new List<string> { 
-                    "To create a user interface",
-                    "To define a contract that classes must implement",
-                    "To create a new class",
-                    "To handle exceptions"
-                },
-                CorrectAnswer = 1 // To define a contract that classes must implement
-            });
-            questions.Add(new McqQuestion
-            {
-                Text = "Which design pattern is best suited for database connection pooling?",
-                Options = new List<string> { 
-                    "Observer Pattern",
-                    "Factory Pattern",
-                    "Singleton Pattern",
-                    "Decorator Pattern"
-                },
-                CorrectAnswer = 2 // Singleton Pattern
-            });
-
-            // Add 2 Coding Questions
-            questions.Add(new CodingQuestion
-            {
-                ProblemDescription = "Question 1:\n\n🧩 Problem Statement: Reverse a String\n\nDescription:\nGiven a string s, your task is to write a function that returns the reverse of the input string.\n\nThis problem tests your ability to manipulate strings and understand basic data structures.\n",
-                InputSpecification = "A single string s (1 ≤ length of s ≤ 1000)\nThe string may contain:\n\nLowercase and uppercase English letters (a-z, A-Z)\n\nDigits (0-9)\n\nSpecial characters and whitespace",
-                OutputSpecification = "Return the reversed version of the input string.\n\nFunction Signature:\n\ndef reverse_string(s: str) -> str:",
-                Examples = new List<CodingExample>
+                // User should start with aptitude section
+                Console.WriteLine("LoadQuestionsAsync: Fetching aptitude questions...");
+                await LoadAptitudeQuestionsFromBackend();
+                
+                // Show first question after questions are loaded
+                await Dispatcher.Invoke(async () =>
                 {
-                    new CodingExample { Input = "s = \"hello123\"", Output = "\"321olleh\"" },
-                    new CodingExample { Input = "s = \"OpenAI!\"", Output = "\"!IAnepO\"" }
-                },
-                InitialCode = "def reverse_string(s: str) -> str:\n    # Write your code here\n    pass"
-            });
-            questions.Add(new CodingQuestion
+                    await DisplayCurrentQuestionAsync();
+                });
+            }
+            else if (startingSection == 2)
             {
-                ProblemDescription = "Question 2:\n\n🧩 Problem Statement: Pyramid Sum\n\nDescription:\nAdam has a pyramid of numbers. The pyramid structure is formed by arranging the numbers in the following pattern:\n\n1\n2 1 2\n3 2 1 2 3\n4 3 2 1 2 3 4\n...\nN.......2 1 2.......N\n\nYour task is to help Adam find and return an integer value representing the sum of all the integers in the pyramid.\n\nThis problem tests your ability to work with patterns and mathematical sequences.\n",
-                InputSpecification = "A single integer N (1 ≤ N ≤ 1000), representing the height of the pyramid.\n\nThe pyramid follows these rules:\n- The first row contains the number 1\n- Each subsequent row contains numbers in descending order from row number to 1, then ascending back to row number\n- The total number of elements in each row is (2 * row number - 1)",
-                OutputSpecification = "Return an integer value representing the sum of all the integers in the pyramid.\n\nFunction Signature:\n\ndef calculate_pyramid_sum(n: int) -> int:",
-                Examples = new List<CodingExample>
+                // User should start with technical section (aptitude already passed)
+                Console.WriteLine("LoadQuestionsAsync: User passed aptitude, fetching technical questions...");
+                await LoadTechnicalQuestionsFromBackend();
+                
+                // Set current section to technical
+                currentSection = 2;
+                currentQuestionIndex = 0;
+                
+                // Show first technical question
+                await Dispatcher.Invoke(async () =>
                 {
-                    new CodingExample { Input = "n = 3", Output = "17" },
-                    new CodingExample { Input = "n = 4", Output = "36" }
-                },
-                InitialCode = "def calculate_pyramid_sum(n: int) -> int:\n    # Write your code here\n    pass"
-            });
-
-            // Initialize user answers - size should match the total number of questions
-            userAnswers = new List<int>(new int[questions.Count]);
+                    await DisplayCurrentQuestionAsync();
+                });
+            }
+            else if (startingSection == 3)
+            {
+                // User should start with coding section (aptitude and technical already passed)
+                Console.WriteLine("LoadQuestionsAsync: User passed aptitude and technical, fetching coding questions...");
+                await LoadCodingQuestionsFromBackend();
+                
+                // Set current section to coding
+                currentSection = 3;
+                currentQuestionIndex = 0;
+                
+                // Show first coding question
+                await Dispatcher.Invoke(async () =>
+                {
+                    await DisplayCurrentQuestionAsync();
+                });
+            }
 
             // Initialize Sections for the sidebar
             Sections = new ObservableCollection<SectionSummary>
@@ -777,22 +1037,617 @@ namespace SafeExamBrowser
                 }
             };
 
-            // Add questions to the sections
-            for (int i = 0; i < 25; i++)
+            // Update sidebar with loaded questions
+            Console.WriteLine("LoadQuestionsAsync: Updating sidebar with loaded questions");
+            UpdateSidebarVisibility();
+            
+            // Force refresh the sidebar to show actual question counts
+            Dispatcher.BeginInvoke(new Action(() =>
             {
-                Sections[0].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
-            }
-            for (int i = 0; i < 25; i++)
-            {
-                Sections[1].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
-            }
-            for (int i = 0; i < 2; i++)
-            { 
-                Sections[2].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
-            }
+                Console.WriteLine("LoadQuestionsAsync: Force refreshing sidebar after questions loaded");
+                UpdateSidebarVisibility();
+            }), DispatcherPriority.Loaded);
+        }
 
-            currentQuestionIndex = 0;
-            DisplayCurrentQuestion();
+        private void LogDebug(string message)
+        {
+            string logLine = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}";
+            Console.WriteLine(logLine);
+            try
+            {
+                File.AppendAllText("log.txt", logLine + "\n");
+            }
+            catch { /* Ignore file write errors */ }
+        }
+
+        private async Task LoadAptitudeQuestionsFromBackend()
+        {
+            LogDebug($"LoadAptitudeQuestionsFromBackend: _authService is null: {_authService == null}");
+            if (_authService != null)
+            {
+                var userId = _authService.GetCurrentUserId();
+                var token = _authService.GetCurrentToken();
+                LogDebug($"LoadAptitudeQuestionsFromBackend: Retrieved credentials - UserId: {userId}, Token: {(token != null ? "Present" : "NULL")}");
+            }
+            else
+            {
+                LogDebug("LoadAptitudeQuestionsFromBackend: _authService is NULL");
+            }
+            try
+            {
+                Console.WriteLine("LoadAptitudeQuestionsFromBackend: Starting...");
+                
+                if (_aptitudeService == null)
+                {
+                    Console.WriteLine("LoadAptitudeQuestionsFromBackend: Creating new AptitudeService");
+                    _aptitudeService = new AptitudeService();
+                }
+
+                // Use the static AuthenticationService instance
+                if (_authService == null)
+                {
+                    Console.WriteLine("LoadAptitudeQuestionsFromBackend: ERROR - _authService is null!");
+                    Console.WriteLine("LoadAptitudeQuestionsFromBackend: This means SetAuthenticationService was not called properly");
+                    throw new InvalidOperationException("AuthenticationService not initialized. Please login first. _authService is null.");
+                }
+
+                var userId = _authService.GetCurrentUserId();
+                var token = _authService.GetCurrentToken();
+                
+                Console.WriteLine($"LoadAptitudeQuestionsFromBackend: Retrieved credentials - UserId: {userId}, Token: {(token != null ? "Present" : "NULL")}");
+                
+                if (string.IsNullOrEmpty(userId) || string.IsNullOrEmpty(token))
+                {
+                    Console.WriteLine($"LoadAptitudeQuestionsFromBackend: ERROR - Missing credentials - UserId: '{userId}', Token: {(token != null ? "Present" : "NULL")}");
+                    throw new InvalidOperationException("User not authenticated. Please login first. Missing userId or token.");
+                }
+
+                _aptitudeService.SetUserCredentials(userId, token);
+                Console.WriteLine($"LoadAptitudeQuestionsFromBackend: Set credentials for user {userId}");
+
+                // Get questions from backend with retry mechanism
+                Console.WriteLine("LoadAptitudeQuestionsFromBackend: Calling GetAptitudeQuestionsAsync...");
+                var backendQuestions = await _aptitudeService.GetAptitudeQuestionsAsync();
+                
+                if (backendQuestions == null || !backendQuestions.Any())
+                {
+                    Console.WriteLine("LoadAptitudeQuestionsFromBackend: ERROR - No questions received from backend");
+                    throw new Exception("No questions received from backend");
+                }
+
+                Console.WriteLine($"LoadAptitudeQuestionsFromBackend: Received {backendQuestions.Count} questions from backend");
+
+                // Convert backend questions to MCQ format
+                Console.WriteLine($"LoadAptitudeQuestionsFromBackend: Converting {backendQuestions.Count} aptitude questions");
+                
+                aptitudeQuestions.Clear();
+                aptitudeUserAnswers.Clear();
+                
+                foreach (var bq in backendQuestions)
+                {
+                    var mcq = new McqQuestion
+                    {
+                        Text = bq.Question,
+                        QuestionImg = bq.QuestionImg,
+                        Options = new List<string>(),
+                        OptionImages = new List<string>(),
+                        MainTopic = "", // Backend doesn't send this for security
+                        SubTopic = "", // Backend doesn't send this for security
+                        BackendQuestionId = bq.Id
+                    };
+
+                    // Add options in order A, B, C, D
+                    foreach (var optionKey in new[] { "A", "B", "C", "D" })
+                    {
+                        if (bq.Options.TryGetValue(optionKey, out var optionData))
+                        {
+                            mcq.Options.Add(optionData.Text);
+                            mcq.OptionImages.Add(optionData.ImgUrl);
+                        }
+                        else
+                        {
+                            // Add empty option if missing
+                            mcq.Options.Add("");
+                            mcq.OptionImages.Add(null);
+                        }
+                    }
+
+                    // Set correct answer index (0-based) - backend doesn't send correct answer for security
+                    mcq.CorrectAnswer = 0; // Default to first option since we don't have correct answer
+
+                    aptitudeQuestions.Add(mcq);
+                }
+                
+                aptitudeUserAnswers = Enumerable.Repeat(-1, aptitudeQuestions.Count).ToList();
+                
+                Console.WriteLine($"LoadAptitudeQuestionsFromBackend: Successfully added {aptitudeQuestions.Count} aptitude questions");
+
+                // Restore saved answers from backend
+                await RestoreSavedAptitudeAnswers();
+
+                // Update UI
+                currentQuestionIndex = 0;
+                currentSection = 1; // Set to Aptitude section
+                UpdateQuestionNumberText();
+                await DisplayCurrentQuestionAsync();
+
+                // Sections will be initialized in LoadQuestionsAsync after all questions are loaded
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"LoadAptitudeQuestionsFromBackend: Error loading aptitude questions: {ex.Message}");
+                Console.WriteLine($"LoadAptitudeQuestionsFromBackend: Stack trace: {ex.StackTrace}");
+                Console.WriteLine($"LoadAptitudeQuestionsFromBackend: _authService is null: {_authService == null}");
+                
+                MessageBox.Show(
+                    $"Failed to load aptitude questions: {ex.Message}\n\nPlease check your internet connection and try again.",
+                    "Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error
+                );
+                
+                // Don't retry recursively - this causes duplicate requests
+                // Instead, just log the error and continue
+                Console.WriteLine($"LoadAptitudeQuestionsFromBackend: Skipping retry to avoid duplicate requests");
+            }
+        }
+
+        private async Task RestoreSavedAptitudeAnswers()
+        {
+            try
+            {
+                Console.WriteLine("RestoreSavedAptitudeAnswers: Starting to restore saved answers...");
+                
+                if (_aptitudeService == null)
+                {
+                    Console.WriteLine("RestoreSavedAptitudeAnswers: ERROR - _aptitudeService is null!");
+                    return;
+                }
+
+                var userAnswers = await _aptitudeService.GetUserAnswersAsync();
+                
+                if (userAnswers?.Questions == null || !userAnswers.Questions.Any())
+                {
+                    Console.WriteLine("RestoreSavedAptitudeAnswers: No saved answers found");
+                    return;
+                }
+
+                Console.WriteLine($"RestoreSavedAptitudeAnswers: Found {userAnswers.Questions.Count} saved answers");
+
+                // Create a dictionary for quick lookup
+                var savedAnswers = userAnswers.Questions.ToDictionary(q => q.QuestionId, q => q.SelectedOption);
+                
+                int restoredCount = 0;
+                for (int i = 0; i < aptitudeQuestions.Count; i++)
+                {
+                    var question = aptitudeQuestions[i];
+                    if (savedAnswers.TryGetValue(question.BackendQuestionId, out var selectedOption))
+                    {
+                        // Convert option letter (A, B, C, D) to index (0, 1, 2, 3)
+                        int answerIndex = selectedOption switch
+                        {
+                            "A" => 0,
+                            "B" => 1,
+                            "C" => 2,
+                            "D" => 3,
+                            _ => -1
+                        };
+
+                        if (answerIndex >= 0 && answerIndex < question.Options.Count)
+                        {
+                            aptitudeUserAnswers[i] = answerIndex;
+                            restoredCount++;
+                            Console.WriteLine($"RestoreSavedAptitudeAnswers: Restored answer for question {i + 1} - {selectedOption}");
+                        }
+                    }
+                }
+
+                Console.WriteLine($"RestoreSavedAptitudeAnswers: Successfully restored {restoredCount} answers out of {aptitudeQuestions.Count} questions");
+                
+                // Update sidebar to reflect restored answers
+                UpdateSidebarForRestoredAnswers(1, aptitudeUserAnswers);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"RestoreSavedAptitudeAnswers: Error restoring saved answers: {ex.Message}");
+                // Don't throw - this is not critical for exam functionality
+            }
+        }
+
+        private async Task LoadTechnicalQuestionsFromBackend()
+        {
+            LogDebug($"LoadTechnicalQuestionsFromBackend: _authService is null: {_authService == null}");
+            if (_authService != null)
+            {
+                var userId = _authService.GetCurrentUserId();
+                var token = _authService.GetCurrentToken();
+                LogDebug($"LoadTechnicalQuestionsFromBackend: Retrieved credentials - UserId: {userId}, Token: {(token != null ? "Present" : "NULL")}");
+            }
+            else
+            {
+                LogDebug("LoadTechnicalQuestionsFromBackend: _authService is NULL");
+            }
+            try
+            {
+                if (_technicalService == null)
+                {
+                    Console.WriteLine("LoadTechnicalQuestionsFromBackend: Creating new TechnicalService");
+                    _technicalService = new TechnicalService();
+                }
+
+                // Use the static AuthenticationService instance
+                if (_authService == null)
+                {
+                    Console.WriteLine("LoadTechnicalQuestionsFromBackend: ERROR - _authService is null!");
+                    Console.WriteLine("LoadTechnicalQuestionsFromBackend: This means SetAuthenticationService was not called properly");
+                    throw new InvalidOperationException("AuthenticationService not initialized. Please login first. _authService is null.");
+                }
+
+                var userId = _authService.GetCurrentUserId();
+                var token = _authService.GetCurrentToken();
+                
+                Console.WriteLine($"LoadTechnicalQuestionsFromBackend: Retrieved credentials - UserId: {userId}, Token: {(token != null ? "Present" : "NULL")}");
+                
+                if (string.IsNullOrEmpty(userId) || string.IsNullOrEmpty(token))
+                {
+                    Console.WriteLine($"LoadTechnicalQuestionsFromBackend: ERROR - Missing credentials - UserId: '{userId}', Token: {(token != null ? "Present" : "NULL")}");
+                    throw new InvalidOperationException("User not authenticated. Please login first. Missing userId or token.");
+                }
+
+                _technicalService.SetUserCredentials(userId, token);
+                Console.WriteLine($"LoadTechnicalQuestionsFromBackend: Set credentials for user {userId}");
+
+                Console.WriteLine($"LoadTechnicalQuestionsFromBackend: Starting to fetch technical questions...");
+                Console.WriteLine($"LoadTechnicalQuestionsFromBackend: Current aptitude questions count: {aptitudeQuestions.Count}");
+
+                // Get questions from backend with retry mechanism
+                var backendQuestions = await _technicalService.GetTechnicalQuestionsAsync();
+                
+                if (backendQuestions == null || !backendQuestions.Any())
+                {
+                    throw new Exception("No technical questions received from backend");
+                }
+
+                Console.WriteLine($"LoadTechnicalQuestionsFromBackend: Received {backendQuestions.Count} questions from backend");
+
+                // Convert backend questions to MCQ format and add to technical questions list
+                technicalQuestions.Clear();
+                technicalUserAnswers.Clear();
+                
+                int addedCount = 0;
+                foreach (var bq in backendQuestions)
+                {
+                    var mcq = new McqQuestion
+                    {
+                        Text = bq.Question,
+                        QuestionImg = bq.QuestionImg,
+                        Options = new List<string>(),
+                        OptionImages = new List<string>(),
+                        MainTopic = bq.MainTopic ?? "",
+                        SubTopic = "", // Technical questions don't have subtopics
+                        BackendQuestionId = bq.Id
+                    };
+
+                    // Add options in order A, B, C, D
+                    foreach (var optionKey in new[] { "A", "B", "C", "D" })
+                    {
+                        if (bq.Options.TryGetValue(optionKey, out var optionData))
+                        {
+                            mcq.Options.Add(optionData.Text);
+                            mcq.OptionImages.Add(optionData.ImgUrl);
+                        }
+                        else
+                        {
+                            // Add empty option if missing
+                            mcq.Options.Add("");
+                            mcq.OptionImages.Add(null);
+                        }
+                    }
+
+                    // Set correct answer index (0-based), default to 0 if missing
+                    if (!string.IsNullOrEmpty(bq.CorrectAnswer) && bq.CorrectAnswer.Length == 1)
+                        mcq.CorrectAnswer = bq.CorrectAnswer[0] - 'A';
+                    else
+                        mcq.CorrectAnswer = 0;
+
+                    technicalQuestions.Add(mcq);
+                    addedCount++;
+                }
+
+                technicalUserAnswers = Enumerable.Repeat(-1, technicalQuestions.Count).ToList();
+
+                Console.WriteLine($"LoadTechnicalQuestionsFromBackend: Successfully added {addedCount} technical questions");
+                Console.WriteLine($"LoadTechnicalQuestionsFromBackend: Total technical questions: {technicalQuestions.Count}");
+                
+                // Log main topics distribution
+                var topicGroups = backendQuestions.GroupBy(q => q.MainTopic).Select(g => new { Topic = g.Key, Count = g.Count() });
+                Console.WriteLine($"LoadTechnicalQuestionsFromBackend: Topic distribution: {string.Join(", ", topicGroups.Select(t => $"{t.Topic}: {t.Count}"))}");
+
+                // Restore saved answers from backend
+                await RestoreSavedTechnicalAnswers();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"LoadTechnicalQuestionsFromBackend: Error loading technical questions: {ex.Message}");
+                Console.WriteLine($"LoadTechnicalQuestionsFromBackend: Stack trace: {ex.StackTrace}");
+                
+                MessageBox.Show(
+                    "Failed to load technical questions from backend. Using fallback questions.",
+                    "Warning",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning
+                );
+                
+                // Continue with hardcoded questions as fallback
+            }
+        }
+
+        private async Task RestoreSavedTechnicalAnswers()
+        {
+            try
+            {
+                Console.WriteLine("RestoreSavedTechnicalAnswers: Starting to restore saved answers...");
+                
+                if (_technicalService == null)
+                {
+                    Console.WriteLine("RestoreSavedTechnicalAnswers: ERROR - _technicalService is null!");
+                    return;
+                }
+
+                var userAnswers = await _technicalService.GetUserAnswersAsync();
+                
+                if (userAnswers?.Questions == null || !userAnswers.Questions.Any())
+                {
+                    Console.WriteLine("RestoreSavedTechnicalAnswers: No saved answers found");
+                    return;
+                }
+
+                Console.WriteLine($"RestoreSavedTechnicalAnswers: Found {userAnswers.Questions.Count} saved answers");
+
+                // Create a dictionary for quick lookup
+                var savedAnswers = userAnswers.Questions.ToDictionary(q => q.QuestionId, q => q.SelectedOption);
+                
+                int restoredCount = 0;
+                for (int i = 0; i < technicalQuestions.Count; i++)
+                {
+                    var question = technicalQuestions[i];
+                    if (savedAnswers.TryGetValue(question.BackendQuestionId, out var selectedOption))
+                    {
+                        // Convert option letter (A, B, C, D) to index (0, 1, 2, 3)
+                        int answerIndex = selectedOption switch
+                        {
+                            "A" => 0,
+                            "B" => 1,
+                            "C" => 2,
+                            "D" => 3,
+                            _ => -1
+                        };
+
+                        if (answerIndex >= 0 && answerIndex < question.Options.Count)
+                        {
+                            technicalUserAnswers[i] = answerIndex;
+                            restoredCount++;
+                            Console.WriteLine($"RestoreSavedTechnicalAnswers: Restored answer for question {i + 1} - {selectedOption}");
+                        }
+                    }
+                }
+
+                Console.WriteLine($"RestoreSavedTechnicalAnswers: Successfully restored {restoredCount} answers out of {technicalQuestions.Count} questions");
+                
+                // Update sidebar to reflect restored answers
+                UpdateSidebarForRestoredAnswers(2, technicalUserAnswers);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"RestoreSavedTechnicalAnswers: Error restoring saved answers: {ex.Message}");
+                // Don't throw - this is not critical for exam functionality
+            }
+        }
+
+        private async Task LoadCodingQuestionsFromBackend()
+        {
+            try
+            {
+                if (_codingService == null)
+                {
+                    _codingService = new CodingService();
+                }
+
+                // Get authentication credentials
+                if (_authService == null)
+                {
+                    throw new InvalidOperationException("Authentication service not initialized. Please login first.");
+                }
+
+                var userId = _authService.GetCurrentUserId();
+                var token = _authService.GetCurrentToken();
+
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Retrieved credentials - UserId: {userId}, Token: {(token != null ? "Present" : "NULL")}");
+
+                if (string.IsNullOrEmpty(userId) || string.IsNullOrEmpty(token))
+                {
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: ERROR - Missing credentials - UserId: '{userId}', Token: {(token != null ? "Present" : "NULL")}");
+                    throw new InvalidOperationException("User not authenticated. Please login first. Missing userId or token.");
+                }
+
+                _codingService.SetUserCredentials(userId, token);
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Set credentials for user {userId}");
+
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Starting to fetch coding questions...");
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Current aptitude questions: {aptitudeQuestions.Count}, technical questions: {technicalQuestions.Count}");
+
+                // Get questions from backend with retry mechanism
+                var backendQuestions = await _codingService.GetCodingQuestionsAsync();
+                
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Raw backend response - {backendQuestions?.Count ?? 0} questions");
+                if (backendQuestions != null)
+                {
+                    foreach (var bq in backendQuestions)
+                    {
+                        Console.WriteLine($"  Backend question: {bq.Title} (ID: {bq.Id})");
+                        Console.WriteLine($"    Description: {bq.Description?.Substring(0, Math.Min(100, bq.Description?.Length ?? 0))}...");
+                        Console.WriteLine($"    Level: {bq.Level}");
+                        Console.WriteLine($"    Input Format: {bq.InputFormat?.Substring(0, Math.Min(50, bq.InputFormat?.Length ?? 0))}...");
+                    }
+                }
+                
+                if (backendQuestions == null || !backendQuestions.Any())
+                {
+                    throw new Exception("No coding questions received from backend");
+                }
+
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Received {backendQuestions.Count} questions from backend");
+
+                // Convert backend questions to CodingQuestion format and add to coding questions list
+                codingQuestions.Clear();
+                codingUserAnswers.Clear();
+                
+                int addedCount = 0;
+                foreach (var bq in backendQuestions)
+                {
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Processing question: {bq.Title}");
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Backend ID: '{bq.Id}' (Length: {bq.Id?.Length ?? 0})");
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: QuestionId: {bq.QuestionId}");
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Description: {bq.Description?.Substring(0, Math.Min(100, bq.Description?.Length ?? 0))}...");
+                    
+                    var codingQuestion = new CodingQuestion
+                    {
+                        BackendId = bq.Id, // This is the MongoDB _id from backend
+                        QuestionId = bq.QuestionId,
+                        Title = bq.Title,
+                        ProblemDescription = bq.Description,
+                        InputSpecification = bq.InputFormat,
+                        OutputSpecification = bq.OutputFormat,
+                        Level = bq.Level,
+                        CoreConcept = bq.CoreConcept ?? "",
+                        MainLogic = bq.MainLogic ?? "",
+                        CreatedAt = bq.CreatedAt,
+                        UpdatedAt = bq.UpdatedAt,
+                        Examples = new List<CodingExample>(),
+                        TestCases = new List<CodingTestCase>(),
+                        InitialCode = GetInitialCodeForLanguage(bq.Level) // Generate initial code based on level
+                    };
+
+                    // Convert test cases (backend now only returns sample test cases for security)
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Converting {bq.TestCases?.Count ?? 0} test cases");
+                    foreach (var tc in bq.TestCases)
+                    {
+                        // Since backend only returns sample test cases now, all are examples
+                        codingQuestion.Examples.Add(new CodingExample
+                        {
+                            Input = tc.Input,
+                            Output = tc.ExpectedOutput
+                        });
+                        
+                        // Add to test cases (these are all sample test cases)
+                        codingQuestion.TestCases.Add(new CodingTestCase
+                        {
+                            Id = tc.Id,
+                            Input = tc.Input,
+                            ExpectedOutput = tc.ExpectedOutput,
+                            IsSample = true, // All test cases from backend are now sample cases
+                            TestCaseNumber = tc.TestCaseNumber
+                        });
+                    }
+
+                    codingQuestions.Add(codingQuestion);
+                    addedCount++;
+                    
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Added coding question {addedCount}: {codingQuestion.Title} (Backend ID: {codingQuestion.BackendId})");
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Description length: {codingQuestion.ProblemDescription?.Length ?? 0}");
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Input spec length: {codingQuestion.InputSpecification?.Length ?? 0}");
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Output spec length: {codingQuestion.OutputSpecification?.Length ?? 0}");
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Examples count: {codingQuestion.Examples?.Count ?? 0}");
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Test cases count: {codingQuestion.TestCases?.Count ?? 0}");
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Backend Description: '{bq.Description}'");
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Backend InputFormat: '{bq.InputFormat}'");
+                    Console.WriteLine($"LoadCodingQuestionsFromBackend: Backend OutputFormat: '{bq.OutputFormat}'");
+                }
+
+                codingUserAnswers = Enumerable.Repeat(-1, codingQuestions.Count).ToList();
+
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Successfully added {addedCount} coding questions");
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Total coding questions: {codingQuestions.Count}");
+                
+                // Log level distribution
+                var levelGroups = backendQuestions.GroupBy(q => q.Level).Select(g => new { Level = g.Key, Count = g.Count() });
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Level distribution: {string.Join(", ", levelGroups.Select(l => $"{l.Level}: {l.Count}"))}");
+                
+                // Verify that coding questions were added correctly
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Verification - Found {codingQuestions.Count} CodingQuestion objects in coding questions list");
+                foreach (var cq in codingQuestions)
+                {
+                    Console.WriteLine($"  - {cq.Title} (Backend ID: {cq.BackendId})");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Error loading coding questions: {ex.Message}");
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: Stack trace: {ex.StackTrace}");
+                
+                MessageBox.Show(
+                    "Failed to load coding questions from backend. Coding section will be unavailable.\n\nPlease ensure:\n1. Backend server is running\n2. You have passed the technical section\n3. Coding questions exist in the database",
+                    "Backend Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error
+                );
+                
+                Console.WriteLine($"LoadCodingQuestionsFromBackend: No fallback questions added - coding section unavailable");
+            }
+            
+            // Ensure we have at least 2 coding questions from backend
+            if (codingQuestions.Count < 2)
+            {
+                Console.WriteLine("LoadCodingQuestionsFromBackend: Not enough coding questions from backend. Coding section will be unavailable.");
+            }
+        }
+
+        private string GetInitialCodeForLanguage(string level)
+        {
+            // Generate initial code based on level and common patterns
+            switch (level.ToLower())
+            {
+                case "easy":
+                    return "def solution():\n    # Write your code here\n    pass";
+                case "medium":
+                    return "def solution():\n    # Write your code here\n    pass";
+                case "hard":
+                    return "def solution():\n    # Write your code here\n    pass";
+                default:
+                    return "def solution():\n    # Write your code here\n    pass";
+            }
+        }
+
+        // Fallback coding questions method removed - only backend questions are supported
+
+        private void UpdateSectionsForDynamicQuestions()
+        {
+            Console.WriteLine("UpdateSectionsForDynamicQuestions: Updating sections based on loaded questions");
+            
+            // Clear existing questions in all sections
+                    Sections[0].Questions.Clear();
+                    Sections[1].Questions.Clear();
+                    Sections[2].Questions.Clear();
+
+            // Add aptitude questions to section 1
+            for (int i = 0; i < aptitudeQuestions.Count; i++)
+                    {
+                        Sections[0].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
+                    }
+
+            // Add technical questions to section 2
+            for (int i = 0; i < technicalQuestions.Count; i++)
+                    {
+                        Sections[1].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
+                    }
+
+            // Add coding questions to section 3
+            for (int i = 0; i < codingQuestions.Count; i++)
+                    {
+                        Sections[2].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
+                    }
+
+            Console.WriteLine($"UpdateSectionsForDynamicQuestions: Updated sections - Aptitude: {aptitudeQuestions.Count}, Technical: {technicalQuestions.Count}, Coding: {codingQuestions.Count}");
         }
 
         private void UpdateTimerForSection(int section)
@@ -823,67 +1678,78 @@ namespace SafeExamBrowser
                 remainingTime.Seconds);
         }
 
-        private void ExamTimer_Tick(object sender, EventArgs e)
+        private async Task AutoSubmitSection()
         {
-            remainingTime = remainingTime.Subtract(TimeSpan.FromSeconds(1));
-            // Format time to always show hours, even if zero
-            timerText.Text = string.Format("{0:D2}:{1:D2}:{2:D2}", 
-                (int)remainingTime.TotalHours,
-                remainingTime.Minutes,
-                remainingTime.Seconds);
-
-            if (remainingTime.TotalSeconds <= 0)
+            try
             {
-                examTimer.Stop();
+                Console.WriteLine($"DEBUG: AutoSubmitSection - Starting auto-submission for section {currentSection}");
+                
+                // Set submitting flag to prevent unwanted message boxes
+                lock (_submitLock)
+                {
+                    _isSubmitting = true;
+                }
+                
+                // Save current answer before auto-submitting
+                await SaveCurrentAnswer();
                 
                 if (currentSection == 1) // Aptitude section
                 {
-                    // Disable all controls before showing break page
-                    nextButton.IsEnabled = false;
-                    previousButton.IsEnabled = false;
-                    clearResponseButton.IsEnabled = false;
-                    markForReviewButton.IsEnabled = false;
-
-                    var breakPage = new BreakTimePage("aptitude");
-                    breakPage.Closed += (s, args) =>
+                    Console.WriteLine($"DEBUG: AutoSubmitSection - ENTERING APTITUDE SECTION LOGIC");
+                    
+                    // Call aptitude verify endpoint and get real result
+                    bool passed = false;
+                    try
                     {
-                        Console.WriteLine($"BreakPage Closed - DialogResult: {breakPage.DialogResult}");
-                        
-                        if (breakPage.DialogResult == true) // User qualified - proceed to next section
-                        {
-                            Console.WriteLine("User qualified - starting break page transition...");
-                            Dispatcher.BeginInvoke(new Action(() =>
+                        var verificationResult = await _aptitudeService.VerifyAnswersAsync();
+                        passed = (verificationResult?.Status?.ToLower() == "pass");
+                        Console.WriteLine($"Aptitude verify result: {verificationResult?.Status}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Aptitude verify error: {ex.Message}");
+                        // Continue with default status if verification fails
+                        passed = false;
+                    }
+                    
+                    // Show break page with real result
+                    var breakPage = new BreakTimePage("aptitude", passed);
+                    Console.WriteLine($"AutoSubmitSection: Creating break page with passed={passed}");
+                    
+                    // Hide the exam window and show break page as dialog
+                    this.Hide();
+                    var result = breakPage.ShowDialog();
+                    Console.WriteLine($"AutoSubmitSection: Break page result = {result}");
+                    
+                    // Handle the result directly
+                    if (result == true) // User qualified - proceed to next section
                             {
                                 try
                                 {
-                                    Console.WriteLine("Setting _isBreakTransition to true");
                                     _isBreakTransition = true; // Set flag to allow window operations
                                     
-                                    Console.WriteLine("Updating section and timer");
                                     // Update section and timer
-                    currentSection = 2;
-                    UpdateTimerForSection(currentSection);
-                                    currentQuestionIndex = 25;
+                                    currentSection = 2;
+                                    sectionHeaderText.Text = "Technical Section"; // Update header for technical section
+                                    UpdateTimerForSection(currentSection);
+                                    currentQuestionIndex = 0; // Reset to first question of technical section
                                     
-                                    Console.WriteLine("Re-enabling controls");
                                     // Re-enable controls
-                                    nextButton.IsEnabled = true;
+                                    testSaveButton.IsEnabled = true;
                                     previousButton.IsEnabled = true;
                                     clearResponseButton.IsEnabled = true;
                                     markForReviewButton.IsEnabled = true;
-                                    
-                                    Console.WriteLine("Updating UI");
-                                    // Then update the UI in sequence
+                                     
                                     // Update sidebar visibility to show only current section
                                     UpdateSidebarVisibility();
                                     
                                     // Then update the question display
-                    DisplayCurrentQuestion();
+                                    await DisplayCurrentQuestionAsync();
                                     
                                     // Finally scroll to the technical section
                                     Console.WriteLine("DEBUG: Transitioning to Technical section from Aptitude");
                                     ScrollSidebarToCurrentSection();
-
+                                    
                                     Console.WriteLine("Showing exam window");
                                     // Show the exam window and bring it to front
                                     this.Show();
@@ -907,111 +1773,231 @@ namespace SafeExamBrowser
                                 {
                                     Console.WriteLine($"Error during break page transition: {ex.Message}");
                                     Console.WriteLine($"Stack trace: {ex.StackTrace}");
-                                    MessageBox.Show("There was an error transitioning to the next section. Please contact the administrator.", 
+                                    MessageBox.Show("There was an error transitioning to the next section. Please contact the administrator.",
                                         "Error", MessageBoxButton.OK, MessageBoxImage.Error);
                                     _isBreakTransition = false; // Reset flag on error
                                 }
-                            }), DispatcherPriority.Normal);
                         }
-                        else if (breakPage.DialogResult == false) // User not qualified - end exam
+                    else if (result == false) // User not qualified - end exam
                         {
                             Console.WriteLine("User not qualified - ending exam session");
-                            Dispatcher.BeginInvoke(new Action(() =>
-                            {
+                        // Force immediate shutdown without any delays
+                        _isExiting = true; // Set exit flag to allow closing
                                 ShutdownApplication();
-                            }), DispatcherPriority.Normal);
                         }
                         else
                         {
                             Console.WriteLine("Break page did not complete normally");
-                        }
-                    };
-
-                    Console.WriteLine("Hiding exam window and showing break page");
-                    // Hide the exam window
-                    this.Hide();
-                    
-                    // Show break page
-                    breakPage.Show();
-                    breakPage.Activate();
-                    breakPage.Focus();
-                    
-                    return;
+                        // Default to shutdown if result is null
+                        _isExiting = true;
+                        ShutdownApplication();
+                    }
                 }
                 else if (currentSection == 2) // Technical section
                 {
-                    // Disable all controls before showing break page
-                    nextButton.IsEnabled = false;
-                    previousButton.IsEnabled = false;
-                    clearResponseButton.IsEnabled = false;
-                    markForReviewButton.IsEnabled = false;
-
-                    var breakPage = new BreakTimePage("technical");
-                    breakPage.Closed += (s, args) =>
+                    Console.WriteLine($"DEBUG: AutoSubmitSection - ENTERING TECHNICAL SECTION LOGIC");
+                    
+                    // Call technical verify endpoint and get real result
+                    bool passed = false;
+                    try
                     {
-                        if (breakPage.DialogResult == true) // User qualified - proceed to next section
-                        {
-                            Dispatcher.BeginInvoke(new Action(() =>
+                        var verificationResult = await _technicalService.VerifyAnswersAsync();
+                        passed = (verificationResult?.Status?.ToLower() == "pass");
+                        Console.WriteLine($"Technical verify result: {verificationResult?.Status}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Technical verify error: {ex.Message}");
+                        // Continue with default status if verification fails
+                        passed = false;
+                    }
+                    
+                    // Show break page with real result
+                    var breakPage = new BreakTimePage("technical", passed);
+                    
+                    // Hide the exam window and show break page as dialog
+                    this.Hide();
+                    var result = breakPage.ShowDialog();
+                    
+                    // Handle the result directly
+                    if (result == true) // User qualified - proceed to next section
                             {
-                        try
-                        {
+                                try
+                                {
                                     _isBreakTransition = true; // Set flag to allow window operations
                                     
                                     // Update section and timer
                                     currentSection = 3;
+                                    sectionHeaderText.Text = "Coding Section"; // Update header for coding section
                                     UpdateTimerForSection(currentSection);
-                                    currentQuestionIndex = 50;
+                                    currentQuestionIndex = 0; // Reset to first question of coding section
                                     
                                     // Re-enable controls
-                                    nextButton.IsEnabled = true;
+                                    testSaveButton.IsEnabled = true;
                                     previousButton.IsEnabled = true;
                                     clearResponseButton.IsEnabled = true;
                                     markForReviewButton.IsEnabled = true;
-                            
-                                    // Then update the UI in sequence
-                                    DisplayCurrentQuestion();
-                            
+                                    
+                                    // For coding section, we don't need to update sidebar visibility
+                                    // as the sidebar will be hidden by DisplayCurrentQuestion()
+                                    // Debug the coding questions status
+                                    DebugCodingQuestions();
+                                    
+                                    // Just update the question display directly
+                                    await DisplayCurrentQuestionAsync();
+                                    
                                     // Finally scroll to the coding section
                                     Console.WriteLine("DEBUG: Transitioning to Coding section from Technical");
                                     ScrollSidebarToCurrentSection();
-
+                                    
                                     // Show the exam window again with fade-in effect
                                     ShowExamWindowWithFadeIn();
-                        }
-                        catch (Exception ex)
-                        {
+                                }
+                                catch (Exception ex)
+                                {
                                     Console.WriteLine($"Error during break page transition: {ex.Message}");
-                                    MessageBox.Show("There was an error transitioning to the next section. Please contact the administrator.", 
+                                    MessageBox.Show("There was an error transitioning to the next section. Please contact the administrator.",
                                         "Error", MessageBoxButton.OK, MessageBoxImage.Error);
                                     _isBreakTransition = false; // Reset flag on error
                                 }
+                        }
+                    else if (result == false) // User not qualified - end exam
+                        {
+                            Console.WriteLine("User not qualified - ending exam session");
+                        // Force immediate shutdown without any delays
+                        _isExiting = true; // Set exit flag to allow closing
+                                ShutdownApplication();
+                        }
+                        else
+                        {
+                        Console.WriteLine("Break page did not complete normally");
+                        // Default to shutdown if result is null
+                        _isExiting = true;
+                        ShutdownApplication();
+                    }
+                }
+                else if (currentSection == 3) // Coding section
+                {
+                    Console.WriteLine($"DEBUG: AutoSubmitSection - ENTERING CODING SECTION LOGIC");
+                    
+                    // Verify coding answers and get actual result from backend
+                    string codingStatus = "fail"; // Default to fail
+                    try
+                    {
+                        Console.WriteLine($"DEBUG: AutoSubmitSection - Calling coding verification endpoint");
+                        var verificationResult = await _codingService.VerifyAnswersAsync();
+                        
+                        if (verificationResult?.Round1?.CodingStatus != null)
+                        {
+                            codingStatus = verificationResult.Round1.CodingStatus;
+                            Console.WriteLine($"DEBUG: AutoSubmitSection - Verification result: {codingStatus}");
+                        }
+                        else
+                        {
+                            Console.WriteLine($"DEBUG: AutoSubmitSection - No verification result, using default status");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"DEBUG: AutoSubmitSection - Error during verification: {ex.Message}");
+                        Console.WriteLine($"DEBUG: AutoSubmitSection - Stack trace: {ex.StackTrace}");
+                        // Continue with default status if verification fails
+                    }
+                    
+                    Console.WriteLine($"DEBUG: AutoSubmitSection - About to show break page with status: {codingStatus}");
+                    // Show break page with actual result from backend
+                    var breakPage = new BreakTimePage("coding", codingStatus == "pass");
+                    Console.WriteLine($"DEBUG: AutoSubmitSection - Break page created, about to show dialog");
+                    breakPage.Closed += (s, args) =>
+                    {
+                        Console.WriteLine($"DEBUG: AutoSubmitSection - Break page closed with result: {breakPage.DialogResult}");
+                        
+                        // If DialogResult is null, it means the application was exited from the break page
+                        if (breakPage.DialogResult == null)
+                        {
+                            Console.WriteLine("Break page closed with null DialogResult - application was exited from break page");
+                            return; // Application is already shutting down
+                        }
+                        else if (breakPage.DialogResult == true) // User passed - end exam
+                        {
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                // Show completion message
+                                MessageBox.Show(
+                                    "Congratulations! You have successfully completed all sections of the exam.",
+                                    "Exam Complete",
+                                    MessageBoxButton.OK,
+                                    MessageBoxImage.Information);
+                                
+                                // Stop timer and camera
+                                if (examTimer != null && examTimer.IsEnabled)
+                                {
+                                    examTimer.Stop();
+                                }
+                                StopCamera();
+                                
+                                // Force application shutdown
+                                Application.Current.Shutdown();
                             }), DispatcherPriority.Normal);
                         }
-                        else if (breakPage.DialogResult == false) // User not qualified - end exam
+                        else if (breakPage.DialogResult == false) // User failed - end exam
                         {
                             Console.WriteLine("User not qualified - ending exam session");
                             Dispatcher.BeginInvoke(new Action(() =>
                             {
+                                // Show completion message
+                                MessageBox.Show(
+                                    "Thank you for participating in the exam. You have completed all sections.",
+                                    "Exam Complete",
+                                    MessageBoxButton.OK,
+                                    MessageBoxImage.Information);
+                                
                                 ShutdownApplication();
                             }), DispatcherPriority.Normal);
                         }
                     };
-
-                    // Hide the exam window
-                    this.Hide();
                     
-                    // Show break page
-                    breakPage.Show();
-                    breakPage.Activate();
-                    breakPage.Focus();
-                    
-                    return;
+                    Console.WriteLine($"DEBUG: AutoSubmitSection - Showing break page dialog");
+                    breakPage.ShowDialog();
+                    Console.WriteLine($"DEBUG: AutoSubmitSection - Break page dialog completed");
                 }
-                else // Coding section
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"DEBUG: AutoSubmitSection - Error: {ex.Message}");
+                Console.WriteLine($"DEBUG: AutoSubmitSection - Stack trace: {ex.StackTrace}");
+                
+                // Show error message to user
+                MessageBox.Show(
+                    "An error occurred during auto-submission. Please contact the administrator.",
+                    "Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                
+                // Reset submitting flag
+                lock (_submitLock)
                 {
-                    MessageBox.Show("Time's up! The exam will now end.", "Time Expired", MessageBoxButton.OK, MessageBoxImage.Information);
-                    ShutdownApplication();
+                    _isSubmitting = false;
                 }
+            }
+        }
+
+        private void ExamTimer_Tick(object sender, EventArgs e)
+        {
+            remainingTime = remainingTime.Subtract(TimeSpan.FromSeconds(1));
+            // Format time to always show hours, even if zero
+            timerText.Text = string.Format("{0:D2}:{1:D2}:{2:D2}", 
+                (int)remainingTime.TotalHours,
+                remainingTime.Minutes,
+                remainingTime.Seconds);
+
+            if (remainingTime.TotalSeconds <= 0)
+            {
+                examTimer.Stop();
+                Console.WriteLine($"DEBUG: ExamTimer_Tick - Time expired for section {currentSection}, calling AutoSubmitSection");
+                
+                // Call the auto-submission method that handles all sections properly
+                _ = AutoSubmitSection();
             }
         }
 
@@ -1060,254 +2046,423 @@ namespace SafeExamBrowser
 
         private void ForceRefreshSubmitButton()
         {
-            // Force refresh the submit button state
-            if (currentQuestionIndex == questions.Count - 1 || currentQuestionIndex == 51)
+            // Comprehensive button management for all sections
+            bool shouldShowSubmit = false;
+            bool shouldShowSectionExit = false;
+            bool shouldEnableSubmit = true;
+            bool shouldEnableSectionExit = true;
+            
+            // Determine current section based on question index
+            if (currentQuestionIndex < 25) // Aptitude section (questions 0-24)
             {
-                submitButton.Visibility = Visibility.Visible;
-                submitButton.IsEnabled = true;
-                Console.WriteLine($"DEBUG: ForceRefreshSubmitButton - Submit button forced visible and enabled");
+                shouldShowSubmit = false;
+                shouldShowSectionExit = true;
+                Console.WriteLine($"DEBUG: ForceRefreshSubmitButton - Section exit button should be visible for Aptitude question {currentQuestionIndex}");
             }
-            else
+            else if (currentQuestionIndex < 50) // Technical section (questions 25-49)
             {
-                submitButton.Visibility = Visibility.Collapsed;
-                Console.WriteLine($"DEBUG: ForceRefreshSubmitButton - Submit button forced hidden");
+                shouldShowSubmit = false;
+                shouldShowSectionExit = true;
+                Console.WriteLine($"DEBUG: ForceRefreshSubmitButton - Section exit button should be visible for Technical question {currentQuestionIndex}");
             }
+            else if (currentQuestionIndex == 51) // Coding section - only show submit at the end
+            {
+                shouldShowSubmit = true;
+                shouldShowSectionExit = false;
+                Console.WriteLine($"DEBUG: ForceRefreshSubmitButton - Submit button should be visible for coding question {currentQuestionIndex}");
+            }
+            else // Coding section (question 50) - no special buttons
+            {
+                shouldShowSubmit = false;
+                shouldShowSectionExit = false;
+                Console.WriteLine($"DEBUG: ForceRefreshSubmitButton - No special buttons for coding question {currentQuestionIndex}");
+            }
+            
+            // Apply the states
+            submitButton.Visibility = shouldShowSubmit ? Visibility.Visible : Visibility.Collapsed;
+            submitButton.IsEnabled = shouldEnableSubmit;
+            
+            sectionExitButton.Visibility = shouldShowSectionExit ? Visibility.Visible : Visibility.Collapsed;
+            sectionExitButton.IsEnabled = shouldEnableSectionExit;
+            
+            Console.WriteLine($"DEBUG: ForceRefreshSubmitButton - Submit button visibility: {submitButton.Visibility}, enabled: {submitButton.IsEnabled}");
+            Console.WriteLine($"DEBUG: ForceRefreshSubmitButton - Section exit button visibility: {sectionExitButton.Visibility}, enabled: {sectionExitButton.IsEnabled}");
         }
 
-        private void DisplayCurrentQuestion()
+        private async Task DisplayCurrentQuestionAsync()
         {
-            Console.WriteLine($"DEBUG: DisplayCurrentQuestion - ENTRY - currentQuestionIndex = {currentQuestionIndex}, currentSection = {currentSection}");
-
-            // Calculate the section-specific question number
-            int sectionQuestionNumber = currentQuestionIndex + 1;
-            if (currentQuestionIndex >= 25 && currentQuestionIndex < 50)
+            try
             {
-                sectionQuestionNumber = currentQuestionIndex - 24; // Technical section starts from 1
-            }
-            else if (currentQuestionIndex >= 50)
-            {
-                sectionQuestionNumber = currentQuestionIndex - 49; // Coding section starts from 1
-            }
-
-            // Update the question number display and section header
-            if (currentQuestionIndex < 25)
-            {
-                sectionHeaderText.Text = "Aptitude Section";
-                questionNumberText.Text = $"Question {sectionQuestionNumber} of 25";
-                if (currentSection != 1)
+                if (currentSection == 1 && aptitudeQuestions != null && aptitudeQuestions.Count > 0 && currentQuestionIndex < aptitudeQuestions.Count)
                 {
-                    currentSection = 1;
-                    Console.WriteLine("DEBUG: Switching to Aptitude section");
-                    UpdateSidebarVisibility();
-                    ScrollSidebarToCurrentSection();
-                }
-            }
-            else if (currentQuestionIndex < 50)
-            {
-                sectionHeaderText.Text = "Technical Section";
-                questionNumberText.Text = $"Question {sectionQuestionNumber} of 25";
-                if (currentSection != 2)
-                {
-                    currentSection = 2;
-                    Console.WriteLine("DEBUG: Switching to Technical section");
-                    UpdateSidebarVisibility();
-                    ScrollSidebarToCurrentSection();
-                }
-            }
-            else
-            {
-                sectionHeaderText.Text = "Coding Section";
-                questionNumberText.Text = $"Question {sectionQuestionNumber} of 2";
-                if (currentSection != 3)
-                {
-                    currentSection = 3;
-                    Console.WriteLine("DEBUG: Switching to Coding section");
-                    UpdateSidebarVisibility();
-                    ScrollSidebarToCurrentSection();
-                }
-            }
-
-            // Check if we're at the last question of a section
-            bool isLastQuestionOfSection = (currentQuestionIndex == 24) || // Last question of Aptitude
-                                         (currentQuestionIndex == 49) || // Last question of Technical
-                                         (currentQuestionIndex == 51);   // Last question of Coding
-
-            // Update navigation buttons
-            previousButton.Visibility = (currentQuestionIndex == 0 || 
-                                       currentQuestionIndex == 25 || 
-                                       currentQuestionIndex == 50) ? 
-                                      Visibility.Collapsed : Visibility.Visible;
-
-            if (isLastQuestionOfSection)
-            {
-                nextButton.Content = "Submit Section";
-            }
-            else
-            {
-                nextButton.Content = "Save & Next";
-            }
-            nextButton.Visibility = Visibility.Visible;
-
-            // Check the type of the current question and display the appropriate UI
-            if (questions[currentQuestionIndex] is McqQuestion mcqQuestion)
-            {
-                // Show MCQ UI and hide Coding Question UI
-                mcqQuestionContent.Visibility = Visibility.Visible;
-                codingSectionContainer.Visibility = Visibility.Collapsed;
-                sidebarToggleButton.Visibility = Visibility.Collapsed;
-                questionSidebar.Visibility = Visibility.Visible;
-                
-                // Reset sidebar column width for MCQ section
-                var grid = (Grid)questionSidebar.Parent;
-                grid.ColumnDefinitions[2].Width = new GridLength(300);
-
-                // Populate MCQ UI elements
-                questionText.Text = mcqQuestion.Text;
-
-                // Clear previous selections
-                optionA.IsChecked = false;
-                optionB.IsChecked = false;
-                optionC.IsChecked = false;
-                optionD.IsChecked = false;
-
-                // Set the saved answer if any
-                if (userAnswers[currentQuestionIndex] > 0)
-                {
-                    switch (userAnswers[currentQuestionIndex])
+                    // Display aptitude question
+                    var question = aptitudeQuestions[currentQuestionIndex];
+                    Console.WriteLine($"DisplayCurrentQuestionAsync: Displaying aptitude question {currentQuestionIndex + 1} of {aptitudeQuestions.Count}");
+                    
+                    // Show MCQ content, hide coding content
+                    mcqQuestionContent.Visibility = Visibility.Visible;
+                    codingSectionContainer.Visibility = Visibility.Collapsed;
+                    
+                    // Update question text
+                    questionText.Text = question.Text;
+                    
+                    // Load question image if available
+                    await LoadQuestionImageAsync(question.QuestionImg);
+                    
+                    // Update options
+                    if (question.Options.Count >= 4)
                     {
-                        case 1:
-                            optionA.IsChecked = true;
-                            break;
-                        case 2:
-                            optionB.IsChecked = true;
-                            break;
-                        case 3:
-                            optionC.IsChecked = true;
-                            break;
-                        case 4:
-                            optionD.IsChecked = true;
-                            break;
+                        optionAText.Text = question.Options[0];
+                        optionBText.Text = question.Options[1];
+                        optionCText.Text = question.Options[2];
+                        optionDText.Text = question.Options[3];
+                        
+                        // Load option images if available
+                        await LoadOptionImagesAsync(question.OptionImages);
+                    }
+                    
+                    // Update question number
+                    UpdateQuestionNumberText();
+                    
+                    // Set selected answer if user has answered
+                    if (aptitudeUserAnswers[currentQuestionIndex] != -1)
+                    {
+                        var selectedIndex = aptitudeUserAnswers[currentQuestionIndex];
+                        switch (selectedIndex)
+                        {
+                            case 0: optionA.IsChecked = true; break;
+                            case 1: optionB.IsChecked = true; break;
+                            case 2: optionC.IsChecked = true; break;
+                            case 3: optionD.IsChecked = true; break;
+                        }
+                    }
+                    else
+                    {
+                        // Clear all options
+                        optionA.IsChecked = false;
+                        optionB.IsChecked = false;
+                        optionC.IsChecked = false;
+                        optionD.IsChecked = false;
                     }
                 }
-
-                // Update options text
-                optionA.Content = mcqQuestion.Options[0];
-                optionB.Content = mcqQuestion.Options[1];
-                optionC.Content = mcqQuestion.Options[2];
-                optionD.Content = mcqQuestion.Options[3];
-
-                // Update mark for review button state
-                var currentSectionSummary = Sections.FirstOrDefault(s => s.Questions.Any(q => q.Number == sectionQuestionNumber));
-                if(currentSectionSummary != null)
+                else if (currentSection == 2 && technicalQuestions != null && technicalQuestions.Count > 0 && currentQuestionIndex < technicalQuestions.Count)
                 {
-                    var questionSummary = currentSectionSummary.Questions.FirstOrDefault(q => q.Number == sectionQuestionNumber);
-                    if(questionSummary != null)
-                    {                        
-                        markForReviewButton.IsChecked = questionSummary.IsMarkedForReview;
+                    // Display technical question
+                    var question = technicalQuestions[currentQuestionIndex];
+                    Console.WriteLine($"DisplayCurrentQuestionAsync: Displaying technical question {currentQuestionIndex + 1} of {technicalQuestions.Count}");
+
+                    // Show MCQ content, hide coding content
+                    mcqQuestionContent.Visibility = Visibility.Visible;
+                    codingSectionContainer.Visibility = Visibility.Collapsed;
+                    
+                    // Update question text
+                    questionText.Text = question.Text;
+                    
+                    // Load question image if available
+                    await LoadQuestionImageAsync(question.QuestionImg);
+
+                    // Update options
+                    if (question.Options.Count >= 4)
+                    {
+                        optionAText.Text = question.Options[0];
+                        optionBText.Text = question.Options[1];
+                        optionCText.Text = question.Options[2];
+                        optionDText.Text = question.Options[3];
+                        
+                        // Load option images if available
+                        await LoadOptionImagesAsync(question.OptionImages);
+                    }
+
+                    // Update question number
+                    UpdateQuestionNumberText();
+                    
+                    // Set selected answer if user has answered
+                    if (technicalUserAnswers[currentQuestionIndex] != -1)
+                    {
+                        var selectedIndex = technicalUserAnswers[currentQuestionIndex];
+                        switch (selectedIndex)
+                        {
+                            case 0: optionA.IsChecked = true; break;
+                            case 1: optionB.IsChecked = true; break;
+                            case 2: optionC.IsChecked = true; break;
+                            case 3: optionD.IsChecked = true; break;
+                        }
+                    }
+                    else
+                    {
+                        // Clear all options
+                        optionA.IsChecked = false;
+                        optionB.IsChecked = false;
+                        optionC.IsChecked = false;
+                        optionD.IsChecked = false;
                     }
                 }
-
-                // Ensure MCQ specific buttons are visible
-                clearResponseButton.Visibility = Visibility.Visible;
-            }
-            else if (questions[currentQuestionIndex] is CodingQuestion codingQuestion)
-            {
-                // Show Coding Question UI and hide MCQ UI
-                mcqQuestionContent.Visibility = Visibility.Collapsed;
-                codingSectionContainer.Visibility = Visibility.Visible;
-                codingQuestionContent.Visibility = Visibility.Visible;
-                sidebarToggleButton.Visibility = Visibility.Visible;
-                questionSidebar.Visibility = Visibility.Visible;
-                
-                // Load the coding question into the user control
-                codingQuestionContent.LoadQuestion(codingQuestion);
-                
-                // Initially collapse sidebar in coding section
-                var grid = (Grid)questionSidebar.Parent;
-                grid.ColumnDefinitions[2].Width = new GridLength(0);
-                grid.ColumnDefinitions[1].Width = new GridLength(20);
-
-                // Hide MCQ specific buttons
-                clearResponseButton.Visibility = Visibility.Collapsed;
-            }
-
-            // Ensure footer is always visible
-            footerGrid.Visibility = Visibility.Visible;
-
-            // Reset scroll position for the question based on type
-            if (currentQuestionIndex < 25) // Aptitude Section
-            {
-                bool isMultiLineQuestion = currentQuestionIndex == 13 || // Question 14 (Statement and Conclusions)
-                                         (currentQuestionIndex >= 20 && currentQuestionIndex <= 24); // Data Interpretation questions
-                
-                if (isMultiLineQuestion)
+                else if (currentSection == 3 && codingQuestions != null && codingQuestions.Count > 0 && currentQuestionIndex < codingQuestions.Count)
                 {
-                    questionScrollViewer.ScrollToTop();
-                    questionScrollViewer.ScrollToVerticalOffset(0);
+                    // Display coding question
+                    var question = codingQuestions[currentQuestionIndex];
+                    Console.WriteLine($"DisplayCurrentQuestionAsync: Displaying coding question {currentQuestionIndex + 1} of {codingQuestions.Count}");
+                    
+                    // Hide MCQ content, show coding content
+                    mcqQuestionContent.Visibility = Visibility.Collapsed;
+                    codingSectionContainer.Visibility = Visibility.Visible;
+                    
+                    // Update question number
+                    UpdateQuestionNumberText();
+                    
+                    // Load the question into the CodingQuestionUserControl
+                    // Preserve code only if this question has been visited before
+                    bool preserveCode = visitedCodingQuestions.Contains(currentQuestionIndex);
+                    await codingQuestionContent.LoadQuestion(question, preserveCode: preserveCode);
+                    
+                    // Mark this question as visited
+                    visitedCodingQuestions.Add(currentQuestionIndex);
+                    
+                    Console.WriteLine($"DisplayCurrentQuestionAsync: Coding question '{question.Title}' loaded successfully");
                 }
                 else
                 {
-                    questionScrollViewer.ScrollToLeftEnd();
-                    questionScrollViewer.ScrollToHorizontalOffset(0);
+                    Console.WriteLine($"DisplayCurrentQuestionAsync: No questions available for section {currentSection}, index {currentQuestionIndex}");
                 }
-            }
-            else // Technical Section
-            {
-                questionScrollViewer.ScrollToLeftEnd();
-                questionScrollViewer.ScrollToHorizontalOffset(0);
-            }
 
-            Console.WriteLine($"DEBUG: DisplayCurrentQuestion - EXIT - currentQuestionIndex = {currentQuestionIndex}, currentSection = {currentSection}");
+                // Update sidebar question status to show current question as visited
+                if (currentQuestionIndex >= 0)
+                {
+                    int questionNumber = currentQuestionIndex + 1;
+                    UpdateSidebarQuestionStatus(questionNumber, QuestionStatus.NotAnswered);
+                }
+                
+                // Update the next button state
+                UpdateNextButtonState();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"DisplayCurrentQuestionAsync: Error displaying question: {ex.Message}");
+                Console.WriteLine($"Stack trace: {ex.StackTrace}");
+            }
         }
 
-        private void SaveCurrentAnswer()
+        private async Task LoadQuestionImageAsync(string? imageUrl)
         {
-            if (sectionPanel.ItemsSource is IEnumerable<SectionViewModel> sectionVMs)
+            try
             {
-                var sectionVM = sectionVMs.FirstOrDefault();
-                if (sectionVM != null)
+                if (string.IsNullOrEmpty(imageUrl))
                 {
-                int sectionQuestionNumber = currentQuestionIndex + 1;
-                    if (currentSection == 2) sectionQuestionNumber = currentQuestionIndex - 24;
-                    if (currentSection == 3) sectionQuestionNumber = currentQuestionIndex - 49;
-                    if (sectionQuestionNumber >= 1 && sectionQuestionNumber <= sectionVM.Questions.Count)
-                {
-                        sectionVM.Questions[sectionQuestionNumber - 1].Status =
-                        userAnswers[currentQuestionIndex] != 0 ? QuestionStatus.Answered : QuestionStatus.NotAnswered;
-                        sectionPanel.Items.Refresh();
-            }
+                    // Hide question image if no URL
+                    questionImage.Visibility = Visibility.Collapsed;
+                    return;
                 }
+
+                // Show question image
+                questionImage.Visibility = Visibility.Visible;
+                
+                // Load image from URL
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.UriSource = new Uri(imageUrl);
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.EndInit();
+                
+                questionImage.Source = bitmap;
+                Console.WriteLine($"LoadQuestionImageAsync: Successfully loaded question image from {imageUrl}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"LoadQuestionImageAsync: Error loading question image from {imageUrl}: {ex.Message}");
+                // Hide image on error
+                questionImage.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private async Task LoadOptionImagesAsync(List<string?> optionImageUrls)
+        {
+            try
+            {
+                if (optionImageUrls == null || optionImageUrls.Count < 4)
+                {
+                    // Hide all option images if no URLs
+                    optionAImage.Visibility = Visibility.Collapsed;
+                    optionBImage.Visibility = Visibility.Collapsed;
+                    optionCImage.Visibility = Visibility.Collapsed;
+                    optionDImage.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                // Load option A image
+                await LoadOptionImageAsync(optionAImage, optionImageUrls[0], "A");
+                
+                // Load option B image
+                await LoadOptionImageAsync(optionBImage, optionImageUrls[1], "B");
+                
+                // Load option C image
+                await LoadOptionImageAsync(optionCImage, optionImageUrls[2], "C");
+                
+                // Load option D image
+                await LoadOptionImageAsync(optionDImage, optionImageUrls[3], "D");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"LoadOptionImagesAsync: Error loading option images: {ex.Message}");
+                // Hide all images on error
+                optionAImage.Visibility = Visibility.Collapsed;
+                optionBImage.Visibility = Visibility.Collapsed;
+                optionCImage.Visibility = Visibility.Collapsed;
+                optionDImage.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private async Task LoadOptionImageAsync(WpfImage imageControl, string? imageUrl, string optionName)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(imageUrl))
+                {
+                    // Hide option image if no URL
+                    imageControl.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                // Show option image
+                imageControl.Visibility = Visibility.Visible;
+                
+                // Load image from URL
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.UriSource = new Uri(imageUrl);
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.EndInit();
+                
+                imageControl.Source = bitmap;
+                Console.WriteLine($"LoadOptionImageAsync: Successfully loaded option {optionName} image from {imageUrl}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"LoadOptionImageAsync: Error loading option {optionName} image from {imageUrl}: {ex.Message}");
+                // Hide image on error
+                imageControl.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private async Task SaveCurrentAnswer()
+        {
+            Console.WriteLine($"🔍 SaveCurrentAnswer: Method called");
+            Console.WriteLine($"   Current Section: {currentSection}");
+            Console.WriteLine($"   Current Question Index: {currentQuestionIndex}");
+            
+            try
+            {
+                if (currentSection == 1 && currentQuestionIndex < aptitudeQuestions.Count)
+                {
+                    var currentQuestion = aptitudeQuestions[currentQuestionIndex];
+                    var userAnswerValue = aptitudeUserAnswers[currentQuestionIndex];
+                    var selectedOption = userAnswerValue != -1 ? ((char)('A' + userAnswerValue)).ToString() : null;
+                    
+                    Console.WriteLine($"   Aptitude question: {currentQuestion.Text?.Substring(0, Math.Min(50, currentQuestion.Text?.Length ?? 0))}...");
+                    Console.WriteLine($"   BackendQuestionId: {currentQuestion.BackendQuestionId}");
+                    Console.WriteLine($"   User answer value: {userAnswerValue}");
+                    Console.WriteLine($"   Selected option: {selectedOption}");
+                    
+                    if (!string.IsNullOrEmpty(currentQuestion.BackendQuestionId) && selectedOption != null)
+                    {
+                        Console.WriteLine($"🚀 SaveCurrentAnswer: Calling AptitudeService.SaveAnswerAsync");
+                        var success = await _aptitudeService.SaveAnswerAsync(currentQuestion.BackendQuestionId, selectedOption);
+                        if (success)
+                        {
+                            Console.WriteLine($"✅ SaveCurrentAnswer: Answer saved successfully for aptitude question {currentQuestion.BackendQuestionId}: {selectedOption}");
+                        }
+                        else
+                        {
+                            Console.WriteLine($"❌ SaveCurrentAnswer: Failed to save answer for aptitude question {currentQuestion.BackendQuestionId}");
+                        }
+                    }
+                    else
+                    {
+                        Console.WriteLine($"⚠️ SaveCurrentAnswer: Skipping save - no backend ID or selected option for aptitude question");
+                    }
+                }
+                else if (currentSection == 2 && currentQuestionIndex < technicalQuestions.Count)
+                {
+                    var currentQuestion = technicalQuestions[currentQuestionIndex];
+                    var userAnswerValue = technicalUserAnswers[currentQuestionIndex];
+                    var selectedOption = userAnswerValue != -1 ? ((char)('A' + userAnswerValue)).ToString() : null;
+                    
+                    Console.WriteLine($"   Technical question: {currentQuestion.Text?.Substring(0, Math.Min(50, currentQuestion.Text?.Length ?? 0))}...");
+                    Console.WriteLine($"   BackendQuestionId: {currentQuestion.BackendQuestionId}");
+                    Console.WriteLine($"   User answer value: {userAnswerValue}");
+                    Console.WriteLine($"   Selected option: {selectedOption}");
+                    
+                    if (!string.IsNullOrEmpty(currentQuestion.BackendQuestionId) && selectedOption != null)
+                    {
+                        Console.WriteLine($"🚀 SaveCurrentAnswer: Calling TechnicalService.SaveAnswerAsync");
+                        var success = await _technicalService.SaveAnswerAsync(currentQuestion.BackendQuestionId, selectedOption);
+                        if (success)
+                        {
+                            Console.WriteLine($"✅ SaveCurrentAnswer: Answer saved successfully for technical question {currentQuestion.BackendQuestionId}: {selectedOption}");
+                        }
+                        else
+                        {
+                            Console.WriteLine($"❌ SaveCurrentAnswer: Failed to save answer for technical question {currentQuestion.BackendQuestionId}");
+                        }
+                    }
+                    else
+                    {
+                        Console.WriteLine($"⚠️ SaveCurrentAnswer: Skipping save - no backend ID or selected option for technical question");
+                    }
+                }
+                else if (currentSection == 3 && currentQuestionIndex < codingQuestions.Count)
+                {
+                    // Save coding answer logic (same pattern as aptitude/technical)
+                    var currentQuestion = codingQuestions[currentQuestionIndex];
+                    Console.WriteLine($"   Coding question: {currentQuestion.Title}");
+                    Console.WriteLine($"   BackendId: {currentQuestion.BackendId}");
+                    
+                    // Get the current code from the coding control
+                    var currentCode = "";
+                    if (OperatingSystem.IsWindowsVersionAtLeast(7))
+                    {
+                        currentCode = codingQuestionContent?.GetCurrentCode() ?? "";
+                    }
+                    var currentLanguage = "python"; // Default language
+                    
+                    Console.WriteLine($"   Current code length: {currentCode.Length} characters");
+                    Console.WriteLine($"   Language: {currentLanguage}");
+                    
+                    // Autosave functionality disabled for coding section
+                    // Code will only be saved when user explicitly compiles/runs or submits
+                    Console.WriteLine($"⚠️ SaveCurrentAnswer: Skipping autosave for coding question - autosave disabled");
+                }
+                else
+                {
+                    Console.WriteLine($"❌ SaveCurrentAnswer: Invalid section or question index - Section: {currentSection}, Index: {currentQuestionIndex}");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"❌ SaveCurrentAnswer: Error saving answer: {ex.Message}");
+                Console.WriteLine($"   Stack trace: {ex.StackTrace}");
             }
         }
 
         private void MarkForReviewButton_Click(object sender, RoutedEventArgs e)
         {
-            if (sectionPanel.ItemsSource is IEnumerable<SectionViewModel> sectionVMs)
-            {
-                var sectionVM = sectionVMs.FirstOrDefault();
-                if (sectionVM != null)
-                {
-            int sectionQuestionNumber = currentQuestionIndex + 1;
-                    if (currentSection == 2) sectionQuestionNumber = currentQuestionIndex - 24;
-                    if (currentSection == 3) sectionQuestionNumber = currentQuestionIndex - 49;
-                    if (sectionQuestionNumber >= 1 && sectionQuestionNumber <= sectionVM.Questions.Count)
-                    {
-                        sectionVM.Questions[sectionQuestionNumber - 1].IsMarkedForReview = markForReviewButton.IsChecked == true;
-                        sectionPanel.Items.Refresh();
-                    }
-                }
-            }
+            int questionNumber = currentQuestionIndex + 1;
+            bool isMarked = markForReviewButton.IsChecked == true;
+            
+            // Update the sidebar question status
+            UpdateSidebarQuestionStatus(questionNumber, 
+                isMarked ? QuestionStatus.MarkedForReview : QuestionStatus.Answered, 
+                isMarked);
         }
 
-        private void PreviousButton_Click(object sender, RoutedEventArgs e)
+        private async void PreviousButton_Click(object sender, RoutedEventArgs e)
         {
             if (currentQuestionIndex > 0)
             {
-                SaveCurrentAnswer(); // Save answer regardless of question type
+                await SaveCurrentAnswer(); // Save answer regardless of question type
                 Console.WriteLine($"DEBUG: PreviousButton_Click - currentQuestionIndex = {currentQuestionIndex}, currentSection = {currentSection}");
 
                 // Prevent navigation back to aptitude section if in technical section
-                if (currentSection == 2 && currentQuestionIndex <= 25)
+                if (currentSection == 2 && currentQuestionIndex <= 0)
                 {
                     MessageBox.Show(
                         "You cannot go back to the Aptitude section once you have entered the Technical section.",
@@ -1318,7 +2473,7 @@ namespace SafeExamBrowser
                 }
 
                 // Prevent navigation back to technical section if in coding section
-                if (currentSection == 3 && currentQuestionIndex <= 49)
+                if (currentSection == 3 && currentQuestionIndex <= 0)
                 {
                     MessageBox.Show(
                         "You cannot go back to the Technical section once you have entered the Coding section.",
@@ -1328,352 +2483,472 @@ namespace SafeExamBrowser
                     return;
                 }
 
-                // Handle navigation within coding section
-                if (currentSection == 3)
-                {
-                    if (currentQuestionIndex == 51) // If at second coding question
-                    {
-                        currentQuestionIndex = 50; // Move to first coding question
-                        DisplayCurrentQuestion();
-                    }
-                    return;
-                }
-
                 currentQuestionIndex--;
-                // Determine the correct section after moving back
-                if (currentQuestionIndex < 25)
+                await DisplayCurrentQuestionAsync();
+                UpdateNextButtonState();
+            }
+            else
+            {
+                // At first question of current section
+                if (currentSection == 1)
                 {
-                    currentSection = 1;
+                    MessageBox.Show(
+                        "You are at the first question of the Aptitude section.",
+                        "Navigation Restricted",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
                 }
-                else if (currentQuestionIndex < 50)
+                else if (currentSection == 2)
                 {
-                    currentSection = 2;
+                    MessageBox.Show(
+                        "You are at the first question of the Technical section.",
+                        "Navigation Restricted",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
                 }
-                else
+                else if (currentSection == 3)
                 {
-                    currentSection = 3;
+                    MessageBox.Show(
+                        "You are at the first question of the Coding section.",
+                        "Navigation Restricted",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
                 }
-                DisplayCurrentQuestion();
-                
-                // Force refresh submit button state after navigation
-                ForceRefreshSubmitButton();
             }
         }
 
-        private void HandleCodingNavigation()
+        private async void HandleCodingNavigation()
         {
             Console.WriteLine($"DEBUG: HandleCodingNavigation - currentQuestionIndex = {currentQuestionIndex}");
             
             // When in coding section, just display the current question
-            DisplayCurrentQuestion();
+            await DisplayCurrentQuestionAsync();
             
             // Only show completion message at the end of second coding question
             if (currentQuestionIndex == 51) // Second coding question
             {
-                var result = MessageBox.Show(
-                    "You have completed all coding questions. Would you like to submit the exam?",
-                    "Complete",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
+                // Disable all controls before showing break page
+                testSaveButton.IsEnabled = false;
+                previousButton.IsEnabled = false;
+                clearResponseButton.IsEnabled = false;
+                markForReviewButton.IsEnabled = false;
 
-                if (result == MessageBoxResult.Yes)
+                // Verify coding answers before proceeding
+                string codingStatus = "pass";
+                try
                 {
-                    // Disable the submit button to prevent multiple clicks
-                    submitButton.IsEnabled = false;
+                    Console.WriteLine("Coding section completed. Verifying answers...");
+                    var verificationResult = await _codingService.VerifyAnswersAsync();
+                                            Console.WriteLine($"Coding verification result: CodingStatus={verificationResult.Round1.CodingStatus}");
                     
-                    // Stop timer and camera
-                    if (examTimer != null && examTimer.IsEnabled)
-                    {
-                        examTimer.Stop();
-                    }
-                    StopCamera();
-                    
-                    // Show congratulations message
+                    // Check if all test cases for both questions are passed
+                    // The backend should return "pass" if all test cases are cleared, "fail" otherwise
+                    codingStatus = verificationResult.Round1.CodingStatus; // "pass" or "fail"
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Error verifying coding answers: {ex.Message}");
                     MessageBox.Show(
-                        "Congratulations! You have successfully completed the first round.",
-                        "Exam Complete",
+                        "There was an error verifying your coding answers. Please try again.",
+                        "Verification Error",
                         MessageBoxButton.OK,
-                        MessageBoxImage.Information);
-                    
-                    // Signal that we're ready for application shutdown
-                    this.PrepareForApplicationShutdown();
-                    
-                    // Use timer-based shutdown for consistency
-                    var shutdownTimer = new DispatcherTimer();
-                    shutdownTimer.Interval = TimeSpan.FromMilliseconds(100);
-                    shutdownTimer.Tick += (s, args) =>
+                        MessageBoxImage.Error
+                    );
+                    // Re-enable controls
+                    testSaveButton.IsEnabled = true;
+                    previousButton.IsEnabled = true;
+                    clearResponseButton.IsEnabled = true;
+                    markForReviewButton.IsEnabled = true;
+                    return;
+                }
+
+                // Show break page with coding result
+                var breakPage = new BreakTimePage("coding", codingStatus == "pass");
+                breakPage.Closed += (s, args) =>
+                {
+                    if (breakPage.DialogResult == true) // User qualified - proceed to next round or complete exam
                     {
-                        shutdownTimer.Stop();
-                        try
+                        Dispatcher.BeginInvoke(new Action(() =>
                         {
-                            // Stop timer and camera
-                            if (examTimer != null && examTimer.IsEnabled)
-                            {
-                                examTimer.Stop();
-                            }
-                            StopCamera();
-                            
-                            // Force application shutdown
-                            Application.Current.Shutdown();
-                            
-                            // If that doesn't work, force exit
-                            Environment.Exit(0);
-                        }
-                        catch (Exception ex)
-                        {
-                            Console.WriteLine($"DEBUG: Timer-based shutdown failed: {ex.Message}");
-                            Environment.Exit(0);
-                        }
-                    };
-                    shutdownTimer.Start();
-                }
-            }
-        }
-
-        private void NextButton_Click(object sender, RoutedEventArgs e)
-        {
-            SaveCurrentAnswer();
-            
-            Console.WriteLine($"DEBUG: NextButton_Click - currentQuestionIndex = {currentQuestionIndex}, currentSection = {currentSection}");
-
-            // Handle Aptitude section (indices 0-24)
-            if (currentQuestionIndex == 24)
-            {
-                // Show confirmation dialog first
-                var result = MessageBox.Show(
-                    "You have completed the Aptitude section. Are you sure you want to end this section and proceed?\n\n" +
-                    "IMPORTANT: Once you proceed, you cannot return to the Aptitude section. Please ensure you have answered all questions before continuing.",
-                    "Section Complete",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
-
-                if (result == MessageBoxResult.No)
-                {
-                    return; // Stay on current question if user is not ready
-                }
-
-                // Disable all controls before showing break page
-                nextButton.IsEnabled = false;
-                previousButton.IsEnabled = false;
-                clearResponseButton.IsEnabled = false;
-                markForReviewButton.IsEnabled = false;
-
-                // Set break transition flag
-                _isBreakTransition = true;
-                
-                // Hide the exam window with fade-out effect
-                HideExamWindowWithFadeOut(() =>
-                {
-                    // Use Dispatcher to ensure smooth transition
-                    Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        var breakPage = new BreakTimePage("aptitude");
-                        
-                        // Show the break page as a modal dialog
-                        breakPage.ShowDialog();
-                        
-                        // After break page closes, update the exam
-                        if (breakPage.DialogResult == true) // User qualified - proceed to next section
-            {
-                            // Update section and timer
-                            currentSection = 2;
-                            UpdateTimerForSection(currentSection);
-                            currentQuestionIndex = 25;
-                            
-                            // Re-enable controls
-                            nextButton.IsEnabled = true;
-                            previousButton.IsEnabled = true;
-                            clearResponseButton.IsEnabled = true;
-                            markForReviewButton.IsEnabled = true;
-                            
-                            // Update the UI
-                            UpdateSidebarVisibility();
-                    DisplayCurrentQuestion();
-                            ScrollSidebarToCurrentSection();
-
-                            // Show the exam window again with fade-in effect
-                            ShowExamWindowWithFadeIn();
-                }
-                        else if (breakPage.DialogResult == false) // User not qualified - end exam
-                        {
-                            MessageBox.Show("You did not meet the qualification criteria for the next section. Your exam session will now end.", 
-                                "Exam Session Ended", MessageBoxButton.OK, MessageBoxImage.Information);
-                            ShutdownApplication();
-                }
-                        else
-                        {
-                            // If break didn't complete normally, show the exam window again
-                            ShowExamWindowWithFadeIn();
-                        }
-                        
-                        // Reset break transition flag
-                        _isBreakTransition = false;
-                    }), DispatcherPriority.Normal);
-                });
-                
-
-            }
-
-            // Handle Technical section (indices 25-49)
-            if (currentQuestionIndex == 49)
-                {
-                // Show confirmation dialog first
-                    var result = MessageBox.Show(
-                    "You have completed the Technical section. Are you sure you want to end this section and proceed?\n\n" +
-                    "IMPORTANT: Once you proceed, you cannot return to the Technical section. Please ensure you have answered all questions before continuing.",
-                    "Section Complete",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
-
-                if (result == MessageBoxResult.No)
-                {
-                    return; // Stay on current question if user is not ready
-                }
-
-                // Disable all controls before showing break page
-                nextButton.IsEnabled = false;
-                previousButton.IsEnabled = false;
-                clearResponseButton.IsEnabled = false;
-                markForReviewButton.IsEnabled = false;
-
-                // Set break transition flag
-                _isBreakTransition = true;
-                
-                // Hide the exam window with fade-out effect
-                HideExamWindowWithFadeOut(() =>
-                {
-                    // Use Dispatcher to ensure smooth transition
-                    Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        var breakPage = new BreakTimePage("technical");
-                        
-                        // Show the break page as a modal dialog
-                        breakPage.ShowDialog();
-                        
-                        // After break page closes, update the exam
-                        if (breakPage.DialogResult == true) // User qualified - proceed to next section
-                        {
-                            // Update section and timer
-                            currentSection = 3;
-                            UpdateTimerForSection(currentSection);
-                            currentQuestionIndex = 50;
-                            
-                            // Re-enable controls
-                            nextButton.IsEnabled = true;
-                            previousButton.IsEnabled = true;
-                            clearResponseButton.IsEnabled = true;
-                            markForReviewButton.IsEnabled = true;
-                            
-                            // Update sidebar visibility to show only current section
-                            UpdateSidebarVisibility();
-                            
-                            // Update the UI
-                            DisplayCurrentQuestion();
-                            ScrollSidebarToCurrentSection();
-
-                            // Show the exam window again with fade-in effect
-                            ShowExamWindowWithFadeIn();
-                        }
-                        else if (breakPage.DialogResult == false) // User not qualified - end exam
-                        {
-                            Console.WriteLine("User not qualified - ending exam session");
-                            Dispatcher.BeginInvoke(new Action(() =>
-                            {
-                                ShutdownApplication();
-                            }), DispatcherPriority.Normal);
-                        }
-                        else
-                        {
-                            // If break didn't complete normally, show the exam window again
-                            ShowExamWindowWithFadeIn();
-                        }
-                        
-                        // Reset break transition flag
-                        _isBreakTransition = false;
-                    }), DispatcherPriority.Normal);
-                });
-                
-                return;
-            }
-
-            // Handle Coding section completion (question 51 - last question)
-            if (currentQuestionIndex == 51)
-            {
-                // Show confirmation dialog for final submission
-                var result = MessageBox.Show(
-                    "You have completed all sections of the exam. Are you sure you want to submit your final answers?\n\n" +
-                    "Note: Once you submit, you cannot return to any section.",
-                    "Final Submission",
-                        MessageBoxButton.YesNo,
-                        MessageBoxImage.Question);
-
-                    if (result == MessageBoxResult.Yes)
-                    {
-                        // Disable the submit button to prevent multiple clicks
-                        submitButton.IsEnabled = false;
-                        
-                        // Stop timer and camera
-                        if (examTimer != null && examTimer.IsEnabled)
-                        {
-                            examTimer.Stop();
-                        }
-                        StopCamera();
-                        
-                        // Show congratulations message
-                        MessageBox.Show(
-                        "Congratulations! You have successfully completed the exam.",
-                            "Exam Complete",
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Information);
-                        
-                        // Signal that we're ready for application shutdown
-                        this.PrepareForApplicationShutdown();
-                        
-                        // Use timer-based shutdown for consistency
-                        var shutdownTimer = new DispatcherTimer();
-                        shutdownTimer.Interval = TimeSpan.FromMilliseconds(100);
-                        shutdownTimer.Tick += (s, args) =>
-                        {
-                            shutdownTimer.Stop();
                             try
                             {
-                                // Stop timer and camera
-                                if (examTimer != null && examTimer.IsEnabled)
+                                // Show congratulations message
+                                MessageBox.Show(
+                                    "Congratulations! You have successfully completed the first round and qualified for the next round.",
+                                    "Round 1 Complete",
+                                    MessageBoxButton.OK,
+                                    MessageBoxImage.Information);
+                                
+                                // Signal that we're ready for application shutdown
+                                this.PrepareForApplicationShutdown();
+                                
+                                // Use timer-based shutdown for consistency
+                                var shutdownTimer = new DispatcherTimer();
+                                shutdownTimer.Interval = TimeSpan.FromMilliseconds(100);
+                                shutdownTimer.Tick += (timerSender, timerArgs) =>
                                 {
-                                    examTimer.Stop();
-                                }
-                                StopCamera();
-                                
-                                // Force application shutdown
-                                Application.Current.Shutdown();
-                                
-                                // If that doesn't work, force exit
-                                Environment.Exit(0);
+                                    shutdownTimer.Stop();
+                                    try
+                                    {
+                                        // Stop timer and camera
+                                        if (examTimer != null && examTimer.IsEnabled)
+                                        {
+                                            examTimer.Stop();
+                                        }
+                                        StopCamera();
+                                        
+                                        // Force application shutdown
+                                        Application.Current.Shutdown();
+                                        
+                                        // If that doesn't work, force exit
+                                        Environment.Exit(0);
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Console.WriteLine($"DEBUG: Timer-based shutdown failed: {ex.Message}");
+                                        Environment.Exit(0);
+                                    }
+                                };
+                                shutdownTimer.Start();
                             }
                             catch (Exception ex)
                             {
-                                Console.WriteLine($"DEBUG: Timer-based shutdown failed: {ex.Message}");
+                                Console.WriteLine($"Error during exam completion: {ex.Message}");
                                 Environment.Exit(0);
                             }
-                        };
-                        shutdownTimer.Start();
+                        }), DispatcherPriority.Normal);
                     }
-                
-                return;
-            }
+                    else if (breakPage.DialogResult == false) // User not qualified - end exam
+                    {
+                        Console.WriteLine("User not qualified - ending exam session");
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            // Show completion message
+                            MessageBox.Show(
+                                "Thank you for participating in the exam. You have completed all sections.",
+                                "Exam Complete",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Information);
+                            
+                            ShutdownApplication();
+                        }), DispatcherPriority.Normal);
+                    }
+                    else
+                    {
+                        Console.WriteLine("Break page did not complete normally");
+                    }
+                };
 
-            // Regular navigation within sections
-            if (currentQuestionIndex < questions.Count - 1)
+                Console.WriteLine("Hiding exam window and showing break page");
+                // Hide the exam window
+                this.Hide();
+                
+                // Show break page
+                breakPage.Show();
+                breakPage.Activate();
+                breakPage.Focus();
+            }
+        }
+
+        private async void NextButton_Click(object sender, RoutedEventArgs e)
+        {
+            Console.WriteLine("🎯 NextButton_Click: METHOD CALLED - Button was clicked!");
+            
+            try
+            {
+                Console.WriteLine($"🔵 NextButton_Click: START - currentQuestionIndex = {currentQuestionIndex}, currentSection = {currentSection}");
+                
+                // Get the correct question count based on current section
+                int totalQuestions = 0;
+                if (currentSection == 1) totalQuestions = aptitudeQuestions?.Count ?? 0;
+                else if (currentSection == 2) totalQuestions = technicalQuestions?.Count ?? 0;
+                else if (currentSection == 3) totalQuestions = codingQuestions?.Count ?? 0;
+                
+                Console.WriteLine($"   Total questions in current section: {totalQuestions}");
+                Console.WriteLine($"   AptitudeService null: {_aptitudeService == null}");
+
+                // Save current answer before moving to next question
+                Console.WriteLine($"🔵 NextButton_Click: Calling SaveCurrentAnswer()");
+                await SaveCurrentAnswer();
+                Console.WriteLine($"🔵 NextButton_Click: SaveCurrentAnswer() completed");
+
+                // Handle navigation based on current section
+                if (currentSection == 1) // Aptitude section
                 {
-                    currentQuestionIndex++;
-                    DisplayCurrentQuestion();
+                    Console.WriteLine($"🔵 NextButton_Click: In Aptitude section (currentQuestionIndex = {currentQuestionIndex})");
+                    if (currentQuestionIndex < aptitudeQuestions.Count - 1) // Not at last aptitude question
+                    {
+                        Console.WriteLine($"🔵 NextButton_Click: Moving to next aptitude question");
+                        currentQuestionIndex++;
+                        await DisplayCurrentQuestionAsync();
+                    }
+                    else // At last aptitude question - show break page
+                    {
+                        Console.WriteLine($"🔵 NextButton_Click: At last aptitude question, showing break page");
+                        // Disable all controls before showing break page
+                        testSaveButton.IsEnabled = false;
+                        previousButton.IsEnabled = false;
+                        clearResponseButton.IsEnabled = false;
+                        markForReviewButton.IsEnabled = false;
+
+                        // Verify aptitude answers before proceeding
+                        string aptitudeStatus = "pass";
+                        try
+                        {
+                            Console.WriteLine("Aptitude section completed. Verifying answers...");
+                            var verificationResult = await _aptitudeService.VerifyAnswersAsync();
+                            Console.WriteLine($"Aptitude verification result: Status={verificationResult.Status}, Round1={verificationResult.Round1Status}");
+                            aptitudeStatus = verificationResult.Status; // "pass" or "fail"
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"Error verifying aptitude answers: {ex.Message}");
+                            MessageBox.Show(
+                                "There was an error verifying your aptitude answers. Please try again.",
+                                "Verification Error",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Error
+                            );
+                            // Re-enable controls
+                            testSaveButton.IsEnabled = true;
+                            previousButton.IsEnabled = true;
+                            clearResponseButton.IsEnabled = true;
+                            markForReviewButton.IsEnabled = true;
+                            return;
+                        }
+
+                        // Always show break page, pass result as parameter
+                        var breakPage = new BreakTimePage("aptitude", aptitudeStatus == "pass");
+                        breakPage.Closed += (s, args) =>
+                        {
+                            if (breakPage.DialogResult == true) // User qualified - proceed to next section
+                            {
+                                Dispatcher.BeginInvoke(new Func<Task>(async () =>
+                                {
+                                    try
+                                    {
+                                        _isBreakTransition = true; // Set flag to allow window operations
+                                        // Update section and timer
+                                        currentSection = 2;
+                                        currentQuestionIndex = 0; // Start from first technical question
+                                        sectionHeaderText.Text = "Technical Section"; // Update header for technical section
+                                        UpdateTimerForSection(currentSection);
+                                        submitButton.IsEnabled = true;
+                                        UpdateSidebarVisibility();
+                                        await DisplayCurrentQuestionAsync();
+                                        ScrollSidebarToCurrentSection();
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Console.WriteLine($"Error during break page transition: {ex.Message}");
+                                        Console.WriteLine($"Stack trace: {ex.StackTrace}");
+                                        MessageBox.Show("There was an error transitioning to the next section. Please contact the administrator.",
+                                            "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                                        _isBreakTransition = false; // Reset flag on error
+                                    }
+                                }), DispatcherPriority.Normal);
+                            }
+                            else if (breakPage.DialogResult == false) // User not qualified - end exam
+                            {
+                                Console.WriteLine("User not qualified - ending exam session");
+                                // Force immediate shutdown without any delays
+                                _isExiting = true; // Set exit flag to allow closing
+                                Dispatcher.BeginInvoke(new Action(() =>
+                                {
+                                    Console.WriteLine("DEBUG: Shutting down application due to user failure");
+                                    ShutdownApplication();
+                                }), DispatcherPriority.Send); // Use Send priority for immediate execution
+                            }
+                            else
+                            {
+                                Console.WriteLine("Break page did not complete normally");
+                            }
+                        };
+
+                        Console.WriteLine("Hiding exam window and showing break page");
+                        // Hide the exam window
+                        this.Hide();
+                        // Show break page as dialog to properly handle result
+                        var result = breakPage.ShowDialog();
+                        
+                        // Handle the result directly
+                        if (result == true) // User qualified - proceed to next section
+                        {
+                            try
+                            {
+                                _isBreakTransition = true; // Set flag to allow window operations
+                                // Update section and timer
+                                currentSection = 2;
+                                currentQuestionIndex = 0; // Start from first technical question
+                                sectionHeaderText.Text = "Technical Section"; // Update header for technical section
+                                UpdateTimerForSection(currentSection);
+                                submitButton.IsEnabled = true;
+                                UpdateSidebarVisibility();
+                                await DisplayCurrentQuestionAsync();
+                                ScrollSidebarToCurrentSection();
+                            }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine($"Error during break page transition: {ex.Message}");
+                                Console.WriteLine($"Stack trace: {ex.StackTrace}");
+                                MessageBox.Show("There was an error transitioning to the next section. Please contact the administrator.",
+                                    "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                                _isBreakTransition = false; // Reset flag on error
+                            }
+                        }
+                        else if (result == false) // User not qualified - end exam
+                        {
+                            Console.WriteLine("User not qualified - ending exam session");
+                            // Force immediate shutdown without any delays
+                            _isExiting = true; // Set exit flag to allow closing
+                            ShutdownApplication();
+                        }
+                        else
+                        {
+                            Console.WriteLine("Break page did not complete normally");
+                            // Default to shutdown if result is null
+                            _isExiting = true;
+                            ShutdownApplication();
+                        }
+                        return;
+                    }
+                }
+                else if (currentSection == 2) // Technical section
+                {
+                    if (currentQuestionIndex < technicalQuestions.Count - 1) // Not at last technical question
+                    {
+                        currentQuestionIndex++;
+                        await DisplayCurrentQuestionAsync();
+                    }
+                    else // At last technical question - show break page
+                    {
+                        // Disable all controls before showing break page
+                        testSaveButton.IsEnabled = false;
+                        previousButton.IsEnabled = false;
+                        clearResponseButton.IsEnabled = false;
+                        markForReviewButton.IsEnabled = false;
+
+                        // Verify technical answers before proceeding
+                        string technicalStatus = "pass";
+                        try
+                        {
+                            Console.WriteLine("Technical section completed. Verifying answers...");
+                            var verificationResult = await _technicalService.VerifyAnswersAsync();
+                            Console.WriteLine($"Technical verification result: Status={verificationResult.Status}, Round2={verificationResult.Round2Status}");
+                            technicalStatus = verificationResult.Status; // "pass" or "fail"
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"Error verifying technical answers: {ex.Message}");
+                            MessageBox.Show(
+                                "There was an error verifying your technical answers. Please try again.",
+                                "Verification Error",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Error
+                            );
+                            // Re-enable controls
+                            testSaveButton.IsEnabled = true;
+                            previousButton.IsEnabled = true;
+                            clearResponseButton.IsEnabled = true;
+                            markForReviewButton.IsEnabled = true;
+                            return;
+                        }
+
+                        // Always show break page, pass result as parameter
+                        var breakPage = new BreakTimePage("technical", technicalStatus == "pass");
+                        breakPage.Closed += (s, args) =>
+                        {
+                            if (breakPage.DialogResult == true) // User qualified - proceed to next section
+                            {
+                                Dispatcher.BeginInvoke(new Func<Task>(async () =>
+                                {
+                                    try
+                                    {
+                                        _isBreakTransition = true; // Set flag to allow window operations
+                                        // Update section and timer
+                                        currentSection = 3;
+                                        UpdateTimerForSection(currentSection);
+                                        currentQuestionIndex = 0; // Reset to first question of coding section
+                                        // Re-enable controls
+                                        testSaveButton.IsEnabled = true;
+                                        previousButton.IsEnabled = true;
+                                        clearResponseButton.IsEnabled = true;
+                                        markForReviewButton.IsEnabled = true;
+                                        // Update sidebar visibility to show only current section
+                                        UpdateSidebarVisibility();
+                                        // Then update the question display
+                                        await DisplayCurrentQuestionAsync();
+                                        // Finally scroll to the coding section
+                                        Console.WriteLine("DEBUG: Transitioning to Coding section from Technical");
+                                        ScrollSidebarToCurrentSection();
+                                        Console.WriteLine("Showing exam window");
+                                        // Show the exam window and bring it to front
+                                        this.Show();
+                                        this.Activate();
+                                        this.Focus();
+                                        Console.WriteLine("Setting up reset timer");
+                                        // Reset the flag after a short delay
+                                        var resetTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
+                                        resetTimer.Tick += (timerSender, timerArgs) =>
+                                        {
+                                            Console.WriteLine("Resetting _isBreakTransition to false");
+                                            resetTimer.Stop();
+                                            _isBreakTransition = false;
+                                        };
+                                        resetTimer.Start();
+                                        Console.WriteLine("Break page transition completed successfully");
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Console.WriteLine($"Error during break page transition: {ex.Message}");
+                                        Console.WriteLine($"Stack trace: {ex.StackTrace}");
+                                        MessageBox.Show("There was an error transitioning to the next section. Please contact the administrator.",
+                                            "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                                        _isBreakTransition = false; // Reset flag on error
+                                    }
+                                }), DispatcherPriority.Normal);
+                            }
+                            else if (breakPage.DialogResult == false) // User not qualified - end exam
+                            {
+                                Console.WriteLine("User not qualified - ending exam session");
+                            // Force immediate shutdown without any delays
+                            _isExiting = true; // Set exit flag to allow closing
+                                Dispatcher.BeginInvoke(new Action(() =>
+                                {
+                                Console.WriteLine("DEBUG: Shutting down application due to user failure");
+                                    ShutdownApplication();
+                            }), DispatcherPriority.Send); // Use Send priority for immediate execution
+                            }
+                        };
+                        breakPage.ShowDialog();
+                    }
+                }
+                else // Coding section
+                {
+                    if (currentQuestionIndex < codingQuestions.Count - 1) // Not at last coding question
+                    {
+                        currentQuestionIndex++;
+                        await DisplayCurrentQuestionAsync();
+                    }
+                    else // At last coding question - this should not happen as button should be Submit
+                    {
+                        Console.WriteLine("ERROR: NextButton_Click called on last coding question - this should not happen");
+                        // No pop-up needed - just log the error
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"❌ NextButton_Click: Error: {ex.Message}");
+                Console.WriteLine($"   Stack trace: {ex.StackTrace}");
+                MessageBox.Show($"An error occurred while navigating: {ex.Message}", "Navigation Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
         private void DisableAllControls()
         {
             submitButton.IsEnabled = false;
-            nextButton.IsEnabled = false;
+            testSaveButton.IsEnabled = false;
             previousButton.IsEnabled = false;
             markForReviewButton.IsEnabled = false;
             clearResponseButton.IsEnabled = false;
@@ -1696,7 +2971,7 @@ namespace SafeExamBrowser
             }
             
             submitButton.IsEnabled = true;
-            nextButton.IsEnabled = true;
+            testSaveButton.IsEnabled = true;
             previousButton.IsEnabled = true;
             markForReviewButton.IsEnabled = true;
             clearResponseButton.IsEnabled = true;
@@ -1711,25 +2986,60 @@ namespace SafeExamBrowser
             }
         }
 
-        private void SubmitButton_Click(object sender, RoutedEventArgs e)
+        private async void SubmitButton_Click(object sender, RoutedEventArgs e)
         {
             try
             {
-                Console.WriteLine("DEBUG: SubmitButton_Click - START");
+                Console.WriteLine($"DEBUG: SubmitButton_Click - START - Question {currentQuestionIndex}, Section {currentSection}");
+                Console.WriteLine($"DEBUG: SubmitButton_Click - Coding questions count: {codingQuestions?.Count ?? 0}");
+                Console.WriteLine($"DEBUG: SubmitButton_Click - Is coding section: {currentSection == 3}");
+                Console.WriteLine($"DEBUG: SubmitButton_Click - Is last coding question: {currentSection == 3 && currentQuestionIndex == codingQuestions.Count - 1}");
+                Console.WriteLine($"DEBUG: SubmitButton_Click - All conditions check:");
+                Console.WriteLine($"  - currentSection == 3: {currentSection == 3}");
+                Console.WriteLine($"  - currentQuestionIndex == codingQuestions.Count - 1: {currentQuestionIndex == codingQuestions.Count - 1}");
+                Console.WriteLine($"  - Combined condition: {currentSection == 3 && currentQuestionIndex == codingQuestions.Count - 1}");
                 
                 // Disable the submit button immediately to prevent double-clicks
                 submitButton.IsEnabled = false;
                 
+                string confirmationMessage = "";
+                string completionMessage = "";
+                
+                // Determine the appropriate messages based on current section
+                if (currentSection == 1 && currentQuestionIndex == 24) // End of Aptitude section
+                {
+                    confirmationMessage = "You have completed the Aptitude section. Are you sure you want to submit this section and proceed to the next section?\n\n" +
+                                        "IMPORTANT: Once you submit, you cannot return to the Aptitude section.";
+                    completionMessage = "Aptitude section completed successfully!";
+                }
+                else if (currentSection == 2 && currentQuestionIndex == technicalQuestions.Count - 1) // End of Technical section
+                {
+                    confirmationMessage = "You have completed the Technical section. Are you sure you want to submit this section and proceed to the next section?\n\n" +
+                                        "IMPORTANT: Once you submit, you cannot return to the Technical section.";
+                    completionMessage = "Technical section completed successfully!";
+                }
+                else if (currentSection == 3 && currentQuestionIndex == codingQuestions.Count - 1) // End of coding section
+                {
+                    confirmationMessage = "You have completed all sections of the exam. Are you sure you want to submit your final answers?\n\n" +
+                                        "Note: Once you submit, you cannot return to any section.";
+                    completionMessage = "Congratulations! You have successfully completed the entire exam.";
+                }
+                else
+                {
+                    confirmationMessage = "Are you sure you want to submit your exam? You cannot go back once submitted.";
+                    completionMessage = "Congratulations! You have completed the exam.";
+                }
+                
                 // Show confirmation dialog
                 var result = MessageBox.Show(
-                    "Are you sure you want to submit your exam? You cannot go back once submitted.",
+                    confirmationMessage,
                     "Confirm Submission",
                     MessageBoxButton.OKCancel,
                     MessageBoxImage.Question);
 
                 if (result == MessageBoxResult.OK)
                 {
-                    Console.WriteLine("DEBUG: SubmitButton_Click - User confirmed submission");
+                    Console.WriteLine($"DEBUG: SubmitButton_Click - User confirmed submission for question {currentQuestionIndex}");
                     
                     // Set submitting flag to prevent unwanted message boxes
                     lock (_submitLock)
@@ -1737,31 +3047,161 @@ namespace SafeExamBrowser
                         _isSubmitting = true;
                     }
                 
-                    // Show completion message
-                    MessageBox.Show(
-                        "Congratulations! You have completed the exam.",
-                        "Exam Completed",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                                    // Show completion message only for sections that don't have break pages
+                // (Aptitude, Technical, and Coding sections have break pages, so no MessageBox for them)
                     
-                    Console.WriteLine("DEBUG: SubmitButton_Click - About to exit application");
+                    Console.WriteLine($"DEBUG: SubmitButton_Click - About to handle submission for question {currentQuestionIndex}");
+                    Console.WriteLine($"DEBUG: SubmitButton_Click - Current section: {currentSection}");
+                    Console.WriteLine($"DEBUG: SubmitButton_Click - Is coding section: {currentSection == 3}");
+                    Console.WriteLine($"DEBUG: SubmitButton_Click - Is last coding question: {currentSection == 3 && currentQuestionIndex == codingQuestions.Count - 1}");
                 
-                    // Stop timer and camera immediately
-                            if (examTimer != null && examTimer.IsEnabled)
-                            {
-                                examTimer.Stop();
-                            }
-                            StopCamera();
+                                        // Handle different submission scenarios
+                    Console.WriteLine($"DEBUG: SubmitButton_Click - Checking conditions:");
+                    Console.WriteLine($"  - currentSection: {currentSection}");
+                    Console.WriteLine($"  - currentQuestionIndex: {currentQuestionIndex}");
+                    Console.WriteLine($"  - technicalQuestions.Count: {technicalQuestions?.Count ?? 0}");
+                    Console.WriteLine($"  - currentSection == 1 && currentQuestionIndex == 24: {currentSection == 1 && currentQuestionIndex == 24}");
+                    Console.WriteLine($"  - currentSection == 2 && currentQuestionIndex == technicalQuestions.Count - 1: {currentSection == 2 && currentQuestionIndex == (technicalQuestions?.Count - 1 ?? -1)}");
+                    Console.WriteLine($"  - currentSection == 3 && currentQuestionIndex == codingQuestions.Count - 1: {currentSection == 3 && currentQuestionIndex == codingQuestions.Count - 1}");
+                    
+                    if (currentSection == 1 && currentQuestionIndex == 24) // End of Aptitude - proceed to Technical
+                    {
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - ENTERING APTITUDE SECTION LOGIC");
+                        // Call aptitude verify endpoint and get real result
+                        bool passed = false;
+                        try
+                        {
+                            var verificationResult = await _aptitudeService.VerifyAnswersAsync();
+                            passed = (verificationResult?.Status?.ToLower() == "pass");
+                            Console.WriteLine($"Aptitude verify result: {verificationResult?.Status}");
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"Aptitude verify error: {ex.Message}");
+                            MessageBox.Show("Could not verify your answers. Please try again.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                            submitButton.IsEnabled = true;
+                            return;
+                        }
+                        // Show break page with real result
+                        var breakPage = new BreakTimePage("aptitude", passed);
+                        breakPage.ShowDialog();
+                        // If passed, proceed to technical
+                        if (breakPage.DialogResult == true)
+                        {
+                            // Fetch technical questions now that user has passed aptitude
+                            Console.WriteLine("SubmitButton_Click: User passed aptitude, fetching technical questions...");
+                            await LoadTechnicalQuestionsFromBackend();
                             
-                    // Force immediate shutdown without timer delay
-                    Console.WriteLine("DEBUG: SubmitButton_Click - Calling Environment.Exit(0)");
+                            currentSection = 2;
+                            currentQuestionIndex = 0; // Start from first technical question
+                            sectionHeaderText.Text = "Technical Section"; // Update header for technical section
+                            UpdateTimerForSection(currentSection);
+                            submitButton.IsEnabled = true;
+                            UpdateSidebarVisibility();
+                            await DisplayCurrentQuestionAsync();
+                            ScrollSidebarToCurrentSection();
+                        }
+                        else
+                        {
+                            // User did not qualify, exit
+                            if (examTimer != null && examTimer.IsEnabled) examTimer.Stop();
+                            StopCamera();
                             Environment.Exit(0);
+                        }
+                    }
+                    else if (currentSection == 2 && currentQuestionIndex == technicalQuestions.Count - 1) // End of Technical - proceed to Coding
+                    {
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - ENTERING TECHNICAL SECTION LOGIC");
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - About to call _technicalService.VerifyAnswersAsync()");
+                        // Call technical verify endpoint and get real result
+                        bool passed = false;
+                        try
+                        {
+                            var verificationResult = await _technicalService.VerifyAnswersAsync();
+                            passed = (verificationResult?.Status?.ToLower() == "pass");
+                            Console.WriteLine($"Technical verify result: {verificationResult?.Status}");
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"Technical verify error: {ex.Message}");
+                            MessageBox.Show("Could not verify your answers. Please try again.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                            submitButton.IsEnabled = true;
+                            return;
+                        }
+                        // Show break page with real result
+                        var breakPage = new BreakTimePage("technical", passed);
+                        breakPage.ShowDialog();
+                        // If passed, proceed to coding
+                        if (breakPage.DialogResult == true)
+                        {
+                            // Fetch coding questions now that user has passed technical
+                            Console.WriteLine("SubmitButton_Click: User passed technical, fetching coding questions...");
+                            await LoadCodingQuestionsFromBackend();
+                            
+                            currentSection = 3;
+                            currentQuestionIndex = 0;
+                            sectionHeaderText.Text = "Coding Section"; // Update header for coding section
+                            UpdateTimerForSection(currentSection);
+                            submitButton.IsEnabled = true;
+                            UpdateSidebarVisibility();
+                            await DisplayCurrentQuestionAsync();
+                            ScrollSidebarToCurrentSection();
+                        }
+                        else
+                        {
+                            // User did not qualify, exit
+                            if (examTimer != null && examTimer.IsEnabled) examTimer.Stop();
+                            StopCamera();
+                            Environment.Exit(0);
+                        }
+                    }
+                                        else if (currentSection == 3 && currentQuestionIndex == codingQuestions.Count - 1) // Last coding question - just save and continue
+                    {
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - CODING SECTION LAST QUESTION - SAVING ONLY");
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - Current section: {currentSection}, Question index: {currentQuestionIndex}");
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - Coding questions count: {codingQuestions?.Count ?? 0}");
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - Is last coding question: {currentQuestionIndex == codingQuestions.Count - 1}");
+                        
+                        // Save current answer
+                        await SaveCurrentAnswer();
+                        
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - Answer saved for last coding question");
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - No break page - user should use Submit Exam button for final submission");
+                        
+                        // Show message that they should use Submit Exam button
+                        MessageBox.Show(
+                            "You have completed the coding section. Please use the 'Submit Exam' button to submit your final answers and see your results.",
+                            "Coding Section Complete",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - ENTERING FALLBACK LOGIC!");
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - Fallback - currentSection: {currentSection}, currentQuestionIndex: {currentQuestionIndex}");
+                        Console.WriteLine($"DEBUG: SubmitButton_Click - This means none of the section conditions were met!");
+                        
+                        // Show completion message for fallback cases
+                        MessageBox.Show(
+                            completionMessage,
+                            "Section/Exam Completed",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                        
+                        // Fallback for any other case
+                        if (examTimer != null && examTimer.IsEnabled)
+                        {
+                            examTimer.Stop();
+                        }
+                        StopCamera();
+                        Environment.Exit(0);
+                    }
                 }
                 else
                 {
                     // Re-enable the submit button if user cancels
                     submitButton.IsEnabled = true;
-                    Console.WriteLine("DEBUG: SubmitButton_Click - User cancelled submission");
+                    Console.WriteLine($"DEBUG: SubmitButton_Click - User cancelled submission for question {currentQuestionIndex}");
                 }
             }
             catch (Exception ex)
@@ -1779,49 +3219,36 @@ namespace SafeExamBrowser
             }
         }
 
-        private void ExitButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (adminPasswordBox.Password == "admin123")
-            {
-                try
-                {
-                    // Stop timer and camera immediately
-                            if (examTimer != null && examTimer.IsEnabled)
-                            {
-                                examTimer.Stop();
-                            }
-                            StopCamera();
-                            
-                    // Force immediate shutdown
-                    Console.WriteLine("DEBUG: ExitButton_Click - Calling Environment.Exit(0)");
-                            Environment.Exit(0);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Error during admin exit: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                }
-            }
-            else
-            {
-                MessageBox.Show("Invalid admin password!", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                adminPasswordBox.Password = "";
-            }
-        }
 
-        private void AdminPasswordBox_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Enter)
-            {
-                ExitButton_Click(sender, e);
-            }
-        }
 
 
 
         private void ClearResponseButton_Click(object sender, RoutedEventArgs e)
         {
-            // Clear the user's answer
-            userAnswers[currentQuestionIndex] = 0;
+            // Clear the user's answer based on current section
+            if (currentSection == 1 && currentQuestionIndex < aptitudeUserAnswers.Count)
+            {
+                aptitudeUserAnswers[currentQuestionIndex] = -1;
+            }
+            else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
+            {
+                technicalUserAnswers[currentQuestionIndex] = -1;
+            }
+            else if (currentSection == 3 && currentQuestionIndex < codingUserAnswers.Count)
+            {
+                codingUserAnswers[currentQuestionIndex] = -1;
+            }
+
+            // Uncheck all options (for MCQ sections only)
+    if (currentSection == 1 || currentSection == 2)
+    {
+        optionA.IsChecked = false;
+        optionB.IsChecked = false;
+        optionC.IsChecked = false;
+        optionD.IsChecked = false;
+    }
+
+            
             if (sectionPanel.ItemsSource is IEnumerable<SectionViewModel> sectionVMs)
             {
                 var sectionVM = sectionVMs.FirstOrDefault();
@@ -1839,6 +3266,175 @@ namespace SafeExamBrowser
             }
         }
 
+        // Radio button event handlers
+        private void OptionA_Checked(object sender, RoutedEventArgs e)
+        {
+            Console.WriteLine($"🔘 OptionA_Checked: Method called");
+            Console.WriteLine($"   Current Section: {currentSection}");
+            Console.WriteLine($"   Current Question Index: {currentQuestionIndex}");
+            
+            if (currentSection == 1 && currentQuestionIndex < aptitudeUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
+                aptitudeUserAnswers[currentQuestionIndex] = 0;
+                Console.WriteLine($"   After: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set aptitudeUserAnswers[{currentQuestionIndex}] = 0 (Option A)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: technicalUserAnswers[{currentQuestionIndex}] = {technicalUserAnswers[currentQuestionIndex]}");
+                technicalUserAnswers[currentQuestionIndex] = 0;
+                Console.WriteLine($"   After: technicalUserAnswers[{currentQuestionIndex}] = {technicalUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set technicalUserAnswers[{currentQuestionIndex}] = 0 (Option A)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else if (currentSection == 3 && currentQuestionIndex < codingUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
+                codingUserAnswers[currentQuestionIndex] = 0;
+                Console.WriteLine($"   After: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set codingUserAnswers[{currentQuestionIndex}] = 0 (Option A)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else
+            {
+                Console.WriteLine($"   ❌ OptionA_Checked: Invalid section or index - Section: {currentSection}, Index: {currentQuestionIndex}");
+                Console.WriteLine($"   aptitudeUserAnswers.Count: {aptitudeUserAnswers?.Count ?? 0}");
+                Console.WriteLine($"   technicalUserAnswers.Count: {technicalUserAnswers?.Count ?? 0}");
+                Console.WriteLine($"   codingUserAnswers.Count: {codingUserAnswers?.Count ?? 0}");
+            }
+        }
+
+        private void OptionB_Checked(object sender, RoutedEventArgs e)
+        {
+            Console.WriteLine($"🔘 OptionB_Checked: Method called");
+            Console.WriteLine($"   Current Section: {currentSection}");
+            Console.WriteLine($"   Current Question Index: {currentQuestionIndex}");
+            
+            if (currentSection == 1 && currentQuestionIndex < aptitudeUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
+                aptitudeUserAnswers[currentQuestionIndex] = 1;
+                Console.WriteLine($"   After: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set aptitudeUserAnswers[{currentQuestionIndex}] = 1 (Option B)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: technicalUserAnswers[{currentQuestionIndex}] = {technicalUserAnswers[currentQuestionIndex]}");
+                technicalUserAnswers[currentQuestionIndex] = 1;
+                Console.WriteLine($"   After: technicalUserAnswers[{currentQuestionIndex}] = {technicalUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set technicalUserAnswers[{currentQuestionIndex}] = 1 (Option B)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else if (currentSection == 3 && currentQuestionIndex < codingUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
+                codingUserAnswers[currentQuestionIndex] = 1;
+                Console.WriteLine($"   After: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set codingUserAnswers[{currentQuestionIndex}] = 1 (Option B)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else
+            {
+                Console.WriteLine($"   ❌ OptionB_Checked: Invalid section or index - Section: {currentSection}, Index: {currentQuestionIndex}");
+                Console.WriteLine($"   aptitudeUserAnswers.Count: {aptitudeUserAnswers?.Count ?? 0}");
+                Console.WriteLine($"   technicalUserAnswers.Count: {technicalUserAnswers?.Count ?? 0}");
+                Console.WriteLine($"   codingUserAnswers.Count: {codingUserAnswers?.Count ?? 0}");
+            }
+        }
+
+        private void OptionC_Checked(object sender, RoutedEventArgs e)
+        {
+            Console.WriteLine($"🔘 OptionC_Checked: Method called");
+            Console.WriteLine($"   Current Section: {currentSection}");
+            Console.WriteLine($"   Current Question Index: {currentQuestionIndex}");
+            
+            if (currentSection == 1 && currentQuestionIndex < aptitudeUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
+                aptitudeUserAnswers[currentQuestionIndex] = 2;
+                Console.WriteLine($"   After: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set aptitudeUserAnswers[{currentQuestionIndex}] = 2 (Option C)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: technicalUserAnswers[{currentQuestionIndex}] = {technicalUserAnswers[currentQuestionIndex]}");
+                technicalUserAnswers[currentQuestionIndex] = 2;
+                Console.WriteLine($"   After: technicalUserAnswers[{currentQuestionIndex}] = {technicalUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set technicalUserAnswers[{currentQuestionIndex}] = 2 (Option C)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else if (currentSection == 3 && currentQuestionIndex < codingUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
+                codingUserAnswers[currentQuestionIndex] = 2;
+                Console.WriteLine($"   After: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set codingUserAnswers[{currentQuestionIndex}] = 2 (Option C)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else
+            {
+                Console.WriteLine($"   ❌ OptionC_Checked: Invalid section or index - Section: {currentSection}, Index: {currentQuestionIndex}");
+                Console.WriteLine($"   aptitudeUserAnswers.Count: {aptitudeUserAnswers?.Count ?? 0}");
+                Console.WriteLine($"   technicalUserAnswers.Count: {technicalUserAnswers?.Count ?? 0}");
+                Console.WriteLine($"   codingUserAnswers.Count: {codingUserAnswers?.Count ?? 0}");
+            }
+        }
+
+        private void OptionD_Checked(object sender, RoutedEventArgs e)
+        {
+            Console.WriteLine($"🔘 OptionD_Checked: Method called");
+            Console.WriteLine($"   Current Section: {currentSection}");
+            Console.WriteLine($"   Current Question Index: {currentQuestionIndex}");
+            
+            if (currentSection == 1 && currentQuestionIndex < aptitudeUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
+                aptitudeUserAnswers[currentQuestionIndex] = 3;
+                Console.WriteLine($"   After: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set aptitudeUserAnswers[{currentQuestionIndex}] = 3 (Option D)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: technicalUserAnswers[{currentQuestionIndex}] = {technicalUserAnswers[currentQuestionIndex]}");
+                technicalUserAnswers[currentQuestionIndex] = 3;
+                Console.WriteLine($"   After: technicalUserAnswers[{currentQuestionIndex}] = {technicalUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set technicalUserAnswers[{currentQuestionIndex}] = 3 (Option D)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else if (currentSection == 3 && currentQuestionIndex < codingUserAnswers.Count)
+            {
+                Console.WriteLine($"   Before: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
+                codingUserAnswers[currentQuestionIndex] = 3;
+                Console.WriteLine($"   After: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
+                Console.WriteLine($"   Set codingUserAnswers[{currentQuestionIndex}] = 3 (Option D)");
+                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed automatic save - user must manually save or use navigation buttons
+            }
+            else
+            {
+                Console.WriteLine($"   ❌ OptionD_Checked: Invalid section or index - Section: {currentSection}, Index: {currentQuestionIndex}");
+                Console.WriteLine($"   aptitudeUserAnswers.Count: {aptitudeUserAnswers?.Count ?? 0}");
+                Console.WriteLine($"   technicalUserAnswers.Count: {technicalUserAnswers?.Count ?? 0}");
+                Console.WriteLine($"   codingUserAnswers.Count: {codingUserAnswers?.Count ?? 0}");
+            }
+        }
+
         private void ExamPage_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             // Skip keyboard handling during break transitions
@@ -1847,10 +3443,54 @@ namespace SafeExamBrowser
                 return;
             }
 
-            // Block common shortcuts
-            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control ||
-                (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt ||
-                (Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows)
+            // Emergency exit shortcut: Ctrl+Q
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && e.Key == Key.Q)
+            {
+                Console.WriteLine("Emergency exit shortcut (Ctrl+Q) pressed");
+                SectionExitButton_Click(sender, e);
+                e.Handled = true;
+                return;
+            }
+
+            // Allow Win+V for clipboard access (paste)
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.V)
+            {
+                // Allow Win+V to pass through for clipboard access
+                e.Handled = false;
+                return;
+            }
+
+            // Allow Ctrl+V for paste
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && e.Key == Key.V)
+            {
+                // Allow Ctrl+V to pass through for clipboard access
+                e.Handled = false;
+                return;
+            }
+
+            // Allow Win+Down for minimize
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.Down)
+            {
+                // Allow Win+Down to pass through for minimize
+                e.Handled = false;
+                return;
+            }
+
+            // Block other Windows key combinations (except the ones we allow above)
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows)
+            {
+                e.Handled = true;
+            }
+
+            // Block Control shortcuts (except Ctrl+V which we allow above)
+            // Block Control shortcuts (except Ctrl+V and Ctrl+Q which we allow above)
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                e.Handled = true;
+            }
+
+            // Block Alt shortcuts
+            if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt)
             {
                 e.Handled = true;
             }
@@ -1878,38 +3518,40 @@ namespace SafeExamBrowser
             }
         }
 
-        private void QuestionButton_Click(object sender, RoutedEventArgs e)
+        private async void QuestionButton_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button button && button.DataContext is QuestionViewModel question)
+            if (sender is Button button && button.DataContext is QuestionSummary question)
             {
-                int clickedSection = question.SectionIndex; // Use the new property
-                int current = currentSection; // 1 = Aptitude, 2 = Technical, 3 = Coding
+                // Since we're now showing only current section questions, 
+                // the question number is already relative to the current section
+                int questionNumber = question.Number;
+                int actualIndex = questionNumber - 1; // 1-based to 0-based
 
-                if (clickedSection < current)
+                // Validate that the question number is within range for current section
+                bool isValidQuestion = false;
+                switch (currentSection)
                 {
-                    MessageBox.Show("You cannot go back to the previous section once you have entered the next section.", "Navigation Restricted", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    case 1: // Aptitude
+                        isValidQuestion = questionNumber <= (aptitudeQuestions?.Count ?? 0);
+                        break;
+                    case 2: // Technical
+                        isValidQuestion = questionNumber <= (technicalQuestions?.Count ?? 0);
+                        break;
+                    case 3: // Coding
+                        isValidQuestion = questionNumber <= (codingQuestions?.Count ?? 0);
+                        break;
+                }
+
+                if (!isValidQuestion)
+                {
+                    MessageBox.Show($"Invalid question number: {questionNumber}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
                     return;
                 }
-                else if (clickedSection > current)
-                {
-                    MessageBox.Show("You must complete the current section before moving to the next section.", "Navigation Restricted", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
-                }
 
-                // Allow navigation within current section
-                // Calculate the actual index in the questions list
-                int actualIndex = 0;
-                if (clickedSection == 1)
-                    actualIndex = question.Number - 1;
-                else if (clickedSection == 2)
-                    actualIndex = 25 + (question.Number - 1);
-                else if (clickedSection == 3)
-                    actualIndex = 50 + (question.Number - 1);
-
-                SaveCurrentAnswer();
+                await SaveCurrentAnswer();
                 currentQuestionIndex = actualIndex;
-                currentSection = clickedSection;
-                DisplayCurrentQuestion();
+                await DisplayCurrentQuestionAsync();
+                UpdateNextButtonState();
             }
         }
 
@@ -1937,8 +3579,6 @@ namespace SafeExamBrowser
                 toggleArrow.Data = Geometry.Parse("M 0,8 L 8,0 L 16,8 Z");
             }
         }
-
-
 
         // Add this method to help with debugging
         private void LogCurrentState()
@@ -1995,58 +3635,95 @@ namespace SafeExamBrowser
 
         private void UpdateSidebarVisibility()
         {
-            SectionViewModel currentSectionVM = null;
-            string header = "";
+            Console.WriteLine($"UpdateSidebarVisibility: Current section = {currentSection}");
+            
+            // Initialize Sections if not already done
+            if (Sections == null)
+            {
+                Sections = new ObservableCollection<SectionSummary>
+                {
+                    new SectionSummary { SectionName = "Aptitude Questions", Questions = new ObservableCollection<QuestionSummary>() },
+                    new SectionSummary { SectionName = "Technical Questions", Questions = new ObservableCollection<QuestionSummary>() },
+                    new SectionSummary { SectionName = "Coding Questions", Questions = new ObservableCollection<QuestionSummary>() }
+                };
+            }
 
+            // Clear all sections first
+            foreach (var section in Sections)
+            {
+                section.Questions.Clear();
+            }
+
+            // Only add questions for the current section
             switch (currentSection)
             {
-                case 1:
-                    currentSectionVM = new SectionViewModel
+                case 1: // Aptitude Section
+                    if (aptitudeQuestions != null && aptitudeQuestions.Count > 0)
                     {
-                        SectionName = "Aptitude Questions",
-                        SectionIndex = 1,
-                        Questions = Enumerable.Range(1, 25).Select(i => new QuestionViewModel
+                        for (int i = 0; i < aptitudeQuestions.Count; i++)
                         {
-                            Number = i,
-                            Status = QuestionStatus.NotVisited,
-                            SectionIndex = 1
-                        }).ToList()
-                    };
-                    header = "Section 1: Aptitude";
+                            Sections[0].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
+                        }
+                    }
+                    else
+                    {
+                        // Add placeholder questions if not loaded yet
+                        for (int i = 0; i < 25; i++)
+                        {
+                            Sections[0].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
+                        }
+                    }
+                    SidebarHeader = "Aptitude Questions";
                     break;
-                case 2:
-                    currentSectionVM = new SectionViewModel
+                    
+                case 2: // Technical Section
+                    if (technicalQuestions != null && technicalQuestions.Count > 0)
                     {
-                        SectionName = "Technical Questions",
-                        SectionIndex = 2,
-                        Questions = Enumerable.Range(1, 25).Select(i => new QuestionViewModel
+                        for (int i = 0; i < technicalQuestions.Count; i++)
                         {
-                            Number = i,
-                            Status = QuestionStatus.NotVisited,
-                            SectionIndex = 2
-                        }).ToList()
-                    };
-                    header = "Section 2: Technical";
+                            Sections[1].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
+                        }
+                    }
+                    else
+                    {
+                        // Add placeholder questions if not loaded yet
+                        for (int i = 0; i < 25; i++)
+                        {
+                            Sections[1].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
+                        }
+                    }
+                    SidebarHeader = "Technical Questions";
                     break;
-                case 3:
-                    currentSectionVM = new SectionViewModel
+                    
+                case 3: // Coding Section
+                    if (codingQuestions != null && codingQuestions.Count > 0)
                     {
-                        SectionName = "Coding Questions",
-                        SectionIndex = 3,
-                        Questions = Enumerable.Range(1, 2).Select(i => new QuestionViewModel
+                        for (int i = 0; i < codingQuestions.Count; i++)
                         {
-                            Number = i,
-                            Status = QuestionStatus.NotVisited,
-                            SectionIndex = 3
-                        }).ToList()
-                    };
-                    header = "Section 3: Coding";
+                            Sections[2].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
+                        }
+                    }
+                    else
+                    {
+                        // Add placeholder questions if not loaded yet
+                        for (int i = 0; i < 2; i++)
+                        {
+                            Sections[2].Questions.Add(new QuestionSummary { Number = i + 1, Status = QuestionStatus.NotVisited });
+                        }
+                    }
+                    SidebarHeader = "Coding Questions";
                     break;
             }
 
-            sectionPanel.ItemsSource = new[] { currentSectionVM };
-            SidebarHeader = header;
-            OnPropertyChanged(nameof(SidebarHeader));
+            // Update the sidebar data binding - only show the current section
+            var currentSectionData = new ObservableCollection<SectionSummary>();
+            if (currentSection >= 1 && currentSection <= Sections.Count)
+            {
+                currentSectionData.Add(Sections[currentSection - 1]);
+            }
+            sectionPanel.ItemsSource = currentSectionData;
+
+            Console.WriteLine($"UpdateSidebarVisibility: Updated sidebar for section {currentSection} - Questions: {Sections[currentSection - 1]?.Questions?.Count ?? 0}");
         }
 
         private void ShowExamWindowWithFadeIn()
@@ -2070,6 +3747,28 @@ namespace SafeExamBrowser
             this.BeginAnimation(OpacityProperty, fadeIn);
         }
 
+        private void DebugCodingQuestions()
+        {
+            Console.WriteLine("🔍 DebugCodingQuestions: Starting debug...");
+            
+            if (codingQuestions != null && codingQuestions.Count > 0)
+            {
+                Console.WriteLine($"Coding questions found: {codingQuestions.Count}");
+                for (int i = 0; i < codingQuestions.Count; i++)
+                {
+                    var question = codingQuestions[i];
+                    Console.WriteLine($"  Question {i + 1}: {question.Title}");
+                    Console.WriteLine($"    BackendId: {question.BackendId}");
+                    Console.WriteLine($"    Level: {question.Level}");
+                    Console.WriteLine($"    ProblemDescription: {question.ProblemDescription?.Substring(0, Math.Min(50, question.ProblemDescription?.Length ?? 0))}...");
+                }
+            }
+            else
+            {
+                Console.WriteLine("No coding questions found in the list");
+            }
+        }
+
         private void HideExamWindowWithFadeOut(Action onComplete = null)
         {
             // Create fade-out animation
@@ -2088,6 +3787,491 @@ namespace SafeExamBrowser
             
             this.BeginAnimation(OpacityProperty, fadeOut);
         }
+
+
+
+        private async void SectionExitButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Console.WriteLine($"DEBUG: SectionExitButton_Click - User requested to exit section at question {currentQuestionIndex}, section {currentSection}");
+                
+                // Disable the section exit button to prevent multiple clicks
+                sectionExitButton.IsEnabled = false;
+                
+                // Determine section name based on currentSection variable
+                string sectionName;
+                switch (currentSection)
+                {
+                    case 1:
+                        sectionName = "Aptitude";
+                        break;
+                    case 2:
+                        sectionName = "Technical";
+                        break;
+                    case 3:
+                        sectionName = "Coding";
+                        break;
+                    default:
+                        sectionName = "Current"; // Fallback
+                        break;
+                }
+                
+                // Show confirmation dialog
+                var result = MessageBox.Show(
+                    $"Are you sure you want to exit the {sectionName} section?\n\n" +
+                    $"Your current progress will be saved, but you will not be able to return to this {sectionName.ToLower()} section.\n\n" +
+                    "This action cannot be undone.",
+                    $"Confirm Exit {sectionName} Section",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                if (result == MessageBoxResult.Yes)
+                {
+                    Console.WriteLine($"DEBUG: SectionExitButton_Click - User confirmed exit from {sectionName} section");
+                    
+                    // Set exit flag to allow window closing
+                    _isExiting = true;
+                    
+                    // Stop timer and camera immediately to prevent any blocking operations
+                    if (examTimer != null && examTimer.IsEnabled)
+                    {
+                        examTimer.Stop();
+                    }
+                    StopCamera();
+                    
+                    // Try to save current answer with timeout to prevent hanging
+                    try
+                    {
+                        Console.WriteLine($"DEBUG: SectionExitButton_Click - Attempting to save current answer with timeout");
+                        
+                        // Create a cancellation token with 2-second timeout (reduced from 3)
+                        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                        
+                        // Try to save answer with timeout
+                        var saveTask = SaveCurrentAnswer();
+                        var timeoutTask = Task.Delay(2000, cts.Token);
+                        
+                        var completedTask = await Task.WhenAny(saveTask, timeoutTask);
+                        
+                        if (completedTask == saveTask)
+                        {
+                            Console.WriteLine($"DEBUG: SectionExitButton_Click - Answer saved successfully");
+                        }
+                        else
+                        {
+                            Console.WriteLine($"DEBUG: SectionExitButton_Click - Save operation timed out, proceeding with exit");
+                        }
+                    }
+                    catch (Exception saveEx)
+                    {
+                        Console.WriteLine($"DEBUG: SectionExitButton_Click - Error during save: {saveEx.Message}");
+                        // Continue with exit even if save fails
+                    }
+                    
+                    // Show exit message (non-blocking)
+                    try
+                    {
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            MessageBox.Show(
+                                $"You have successfully exited the {sectionName} section.\n\n" +
+                                "Your progress has been saved. Thank you for participating!",
+                                $"{sectionName} Section Exited",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Information);
+                        });
+                    }
+                    catch (Exception msgEx)
+                    {
+                        Console.WriteLine($"DEBUG: SectionExitButton_Click - Error showing exit message: {msgEx.Message}");
+                    }
+                    
+                    Console.WriteLine($"DEBUG: SectionExitButton_Click - About to exit application from {sectionName} section");
+                    
+                    // Multiple exit strategies to ensure application closes
+                    try
+                    {
+                        // Strategy 1: Set exit flag and close window
+                        Dispatcher.BeginInvoke(() => 
+                        {
+                            _isExiting = true;
+                            Close();
+                        });
+                        
+                        // Strategy 2: Force immediate shutdown after a short delay
+                        await Task.Delay(300);
+                        Console.WriteLine($"DEBUG: SectionExitButton_Click - Calling Environment.Exit(0) from {sectionName} section");
+                        Environment.Exit(0);
+                    }
+                    catch (Exception exitEx)
+                    {
+                        Console.WriteLine($"DEBUG: SectionExitButton_Click - Error during exit: {exitEx.Message}");
+                        // Final fallback
+                        Environment.Exit(0);
+                    }
+                }
+                else
+                {
+                    // Re-enable the section exit button if user cancels
+                    sectionExitButton.IsEnabled = true;
+                    Console.WriteLine($"DEBUG: SectionExitButton_Click - User cancelled exit from {sectionName} section");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"DEBUG: SectionExitButton_Click - Error: {ex.Message}");
+                // Re-enable the section exit button in case of error
+                sectionExitButton.IsEnabled = true;
+                
+                // Show error message to user
+                MessageBox.Show(
+                    "An error occurred while trying to exit the section. Please try again.",
+                    "Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+        }
+
+        // Ensure Exit Exam button is always accessible
+        private void EnsureExitExamButtonAccessible()
+        {
+            try
+            {
+                // Ensure the Exit Exam button is always enabled and visible
+                if (sectionExitButton != null)
+                {
+                    sectionExitButton.IsEnabled = true;
+                    sectionExitButton.Visibility = Visibility.Visible;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error ensuring exit exam button accessibility: {ex.Message}");
+            }
+        }
+
+        // GetFallbackCodingQuestion method removed - only backend questions are supported
+
+        // User navigation buttons for section switching
+        // private async void UserAptitudeButton_Click(object sender, RoutedEventArgs e)
+        // {
+        //     currentSection = 1;
+        //     await SaveCurrentAnswer();
+        //     currentQuestionIndex = 0; // First question of aptitude section
+        //     sectionHeaderText.Text = "Aptitude Section";
+        //     UpdateTimerForSection(currentSection);
+        //     UpdateSidebarVisibility();
+        //     await DisplayCurrentQuestionAsync();
+        //     ForceRefreshSubmitButton();
+        //     UpdateNextButtonState();
+        // }
+
+        // private async void UserTechnicalButton_Click(object sender, RoutedEventArgs e)
+        // {
+        //     currentSection = 2;
+        //     await SaveCurrentAnswer();
+        //     currentQuestionIndex = 0; // First question of technical section
+        //     sectionHeaderText.Text = "Technical Section";
+        //     UpdateTimerForSection(currentSection);
+        //     UpdateSidebarVisibility();
+        //     await DisplayCurrentQuestionAsync();
+        //     ForceRefreshSubmitButton();
+        //     UpdateNextButtonState();
+        // }
+
+        // private async void UserCodingButton_Click(object sender, RoutedEventArgs e)
+        // {
+        //     currentSection = 3;
+        //     await SaveCurrentAnswer();
+        //     currentQuestionIndex = 0; // First question of coding section
+        //     visitedCodingQuestions.Clear(); // Reset visited questions when entering coding section
+        //     sectionHeaderText.Text = "Coding Section";
+        //     UpdateTimerForSection(currentSection);
+        //     UpdateSidebarVisibility();
+        //     await DisplayCurrentQuestionAsync();
+        //     ForceRefreshSubmitButton();
+        //     UpdateNextButtonState();
+        // }
+
+        private void UpdateQuestionNumberText()
+        {
+            if (currentSection == 1 && aptitudeQuestions != null && aptitudeQuestions.Count > 0)
+            {
+                questionNumberText.Text = $"Question {currentQuestionIndex + 1} of {aptitudeQuestions.Count} (Aptitude)";
+            }
+            else if (currentSection == 2 && technicalQuestions != null && technicalQuestions.Count > 0)
+            {
+                questionNumberText.Text = $"Question {currentQuestionIndex + 1} of {technicalQuestions.Count} (Technical)";
+            }
+            else if (currentSection == 3 && codingQuestions != null && codingQuestions.Count > 0)
+            {
+                questionNumberText.Text = $"Question {currentQuestionIndex + 1} of {codingQuestions.Count} (Coding)";
+            }
+            else
+            {
+                questionNumberText.Text = "Question loading...";
+            }
+            
+            // Update the next button based on current position
+            UpdateNextButtonState();
+        }
+
+        private void UpdateNextButtonState()
+        {
+            Console.WriteLine($"UpdateNextButtonState: Current section = {currentSection}, Question index = {currentQuestionIndex}");
+            
+            // Check if we're on the last question of the current section
+            bool isLastQuestion = false;
+            
+            if (currentSection == 1 && aptitudeQuestions != null && currentQuestionIndex == aptitudeQuestions.Count - 1)
+            {
+                isLastQuestion = true;
+            }
+            else if (currentSection == 2 && technicalQuestions != null && currentQuestionIndex == technicalQuestions.Count - 1)
+            {
+                isLastQuestion = true;
+            }
+            else if (currentSection == 3 && codingQuestions != null && currentQuestionIndex == codingQuestions.Count - 1)
+            {
+                isLastQuestion = true;
+            }
+            
+            // Update the save and next button text and state
+            if (testSaveButton != null)
+            {
+                if (isLastQuestion)
+                {
+                    // For coding section, show "Submit Exam", for others show "Submit Section"
+                    if (currentSection == 3)
+                    {
+                        testSaveButton.Content = "Submit Exam";
+                    }
+                    else
+                    {
+                        testSaveButton.Content = "Submit Section";
+                    }
+                    testSaveButton.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x3C, 0xB3, 0x71)); // Green
+                }
+                else
+                {
+                    testSaveButton.Content = "Save and Next";
+                    testSaveButton.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x4C, 0xAF, 0x50)); // Green
+                }
+            }
+            
+            Console.WriteLine($"UpdateNextButtonState: Is last question = {isLastQuestion}, Button text updated");
+        }
+
+        private async void CompleteExamButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Console.WriteLine($"DEBUG: CompleteExamButton_Click - Starting exam completion");
+                
+                // Disable the button immediately to prevent double-clicks
+                testSaveButton.IsEnabled = false;
+                
+                // Save the current answer first
+                await SaveCurrentAnswer();
+                
+                // Show confirmation dialog
+                var result = MessageBox.Show(
+                    "You have completed all sections of the exam. Are you sure you want to submit your final answers?\n\n" +
+                    "Note: Once you submit, you cannot return to any section.",
+                    "Submit",
+                    MessageBoxButton.OKCancel,
+                    MessageBoxImage.Question);
+
+                if (result == MessageBoxResult.OK)
+                {
+                    Console.WriteLine($"DEBUG: CompleteExamButton_Click - User confirmed final submission");
+                    
+                    // Set submitting flag to prevent unwanted message boxes
+                    lock (_submitLock)
+                    {
+                        _isSubmitting = true;
+                    }
+                    
+                    Console.WriteLine($"DEBUG: CompleteExamButton_Click - About to verify answers and get real result");
+                
+                    // Verify coding answers and get actual result from backend
+                    string codingStatus = "fail"; // Default to fail
+                    try
+                    {
+                        Console.WriteLine($"DEBUG: CompleteExamButton_Click - Calling coding verification endpoint");
+                        var verificationResult = await _codingService.VerifyAnswersAsync();
+                        
+                        if (verificationResult?.Round1?.CodingStatus != null)
+                        {
+                            codingStatus = verificationResult.Round1.CodingStatus;
+                            Console.WriteLine($"DEBUG: CompleteExamButton_Click - Verification result: {codingStatus}");
+                        }
+                        else
+                        {
+                            Console.WriteLine($"DEBUG: CompleteExamButton_Click - No verification result, using default status");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"DEBUG: CompleteExamButton_Click - Error during verification: {ex.Message}");
+                        Console.WriteLine($"DEBUG: CompleteExamButton_Click - Stack trace: {ex.StackTrace}");
+                        // Continue with default status if verification fails
+                    }
+                
+                    Console.WriteLine($"DEBUG: CompleteExamButton_Click - About to show break page with status: {codingStatus}");
+                    // Show break page with actual result from backend
+                    var breakPage = new BreakTimePage("coding", codingStatus == "pass");
+                    Console.WriteLine($"DEBUG: CompleteExamButton_Click - Break page created, about to show dialog");
+                    breakPage.Closed += (s, args) =>
+                    {
+                        Console.WriteLine($"DEBUG: CompleteExamButton_Click - Break page closed with result: {breakPage.DialogResult}");
+                        
+                        // If DialogResult is null, it means the application was exited from the break page
+                        if (breakPage.DialogResult == null)
+                        {
+                            Console.WriteLine("Break page closed with null DialogResult - application was exited from break page");
+                            return; // Application is already shutting down
+                        }
+                        else if (breakPage.DialogResult == true) // User passed - end exam
+                        {
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                // Show completion message
+                                MessageBox.Show(
+                                    "Congratulations! You have successfully completed all sections of the exam.",
+                                    "Exam Complete",
+                                    MessageBoxButton.OK,
+                                    MessageBoxImage.Information);
+                                
+                                // Stop timer and camera
+                                if (examTimer != null && examTimer.IsEnabled)
+                                {
+                                    examTimer.Stop();
+                                }
+                                StopCamera();
+                                
+                                // Force application shutdown
+                                Application.Current.Shutdown();
+                            }), DispatcherPriority.Normal);
+                        }
+                        else if (breakPage.DialogResult == false) // User failed - end exam
+                        {
+                            Console.WriteLine("User not qualified - ending exam session");
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                // Show completion message
+                                MessageBox.Show(
+                                    "Thank you for participating in the exam. You have completed all sections.",
+                                    "Exam Complete",
+                                    MessageBoxButton.OK,
+                                    MessageBoxImage.Information);
+                                
+                                ShutdownApplication();
+                            }), DispatcherPriority.Normal);
+                        }
+                    };
+                    Console.WriteLine($"DEBUG: CompleteExamButton_Click - Showing break page dialog");
+                    breakPage.ShowDialog();
+                    Console.WriteLine($"DEBUG: CompleteExamButton_Click - Break page dialog completed");
+                }
+                else
+                {
+                    // Re-enable the button if user cancels
+                    testSaveButton.IsEnabled = true;
+                    Console.WriteLine($"DEBUG: CompleteExamButton_Click - User cancelled final submission");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"DEBUG: CompleteExamButton_Click - Error: {ex.Message}");
+                // Re-enable the button in case of error
+                testSaveButton.IsEnabled = true;
+                
+                // Show error message to user
+                MessageBox.Show(
+                    "An error occurred while completing the exam. Please try again.",
+                    "Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+        }
+
+        private void UpdateSidebarQuestionStatus(int questionNumber, QuestionStatus status, bool isMarkedForReview = false)
+        {
+            try
+            {
+                if (Sections != null && Sections.Count >= currentSection)
+                {
+                    var section = Sections[currentSection - 1];
+                    if (section.Questions != null && questionNumber <= section.Questions.Count)
+                    {
+                        var question = section.Questions[questionNumber - 1];
+                        question.Status = status;
+                        question.IsMarkedForReview = isMarkedForReview;
+                        question.IsAnswered = (status == QuestionStatus.Answered);
+                        
+                        // Force refresh the sidebar display
+                        if (sectionPanel.ItemsSource is ObservableCollection<SectionSummary> currentSections && 
+                            currentSections.Count > 0)
+                        {
+                            currentSections[0].Questions = new ObservableCollection<QuestionSummary>(section.Questions);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error updating sidebar question status: {ex.Message}");
+            }
+        }
+
+        private void UpdateSidebarForRestoredAnswers(int section, List<int> userAnswers)
+        {
+            try
+            {
+                Console.WriteLine($"UpdateSidebarForRestoredAnswers: Updating sidebar for section {section} with {userAnswers.Count} answers");
+                
+                if (Sections == null || Sections.Count < section)
+                {
+                    Console.WriteLine($"UpdateSidebarForRestoredAnswers: Sections not available for section {section}");
+                    return;
+                }
+
+                var sectionVM = Sections[section - 1];
+                if (sectionVM.Questions == null)
+                {
+                    Console.WriteLine($"UpdateSidebarForRestoredAnswers: Questions not available for section {section}");
+                    return;
+                }
+
+                int updatedCount = 0;
+                for (int i = 0; i < userAnswers.Count && i < sectionVM.Questions.Count; i++)
+                {
+                    if (userAnswers[i] != -1) // If user has answered this question
+                    {
+                        var question = sectionVM.Questions[i];
+                        question.Status = QuestionStatus.Answered;
+                        question.IsAnswered = true;
+                        updatedCount++;
+                        Console.WriteLine($"UpdateSidebarForRestoredAnswers: Updated question {i + 1} to Answered status");
+                    }
+                }
+
+                Console.WriteLine($"UpdateSidebarForRestoredAnswers: Updated {updatedCount} questions in sidebar for section {section}");
+                
+                // Force refresh the sidebar display
+                if (sectionPanel.ItemsSource is ObservableCollection<SectionSummary> currentSections && 
+                    currentSections.Count > 0)
+                {
+                    currentSections[0].Questions = new ObservableCollection<QuestionSummary>(sectionVM.Questions);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"UpdateSidebarForRestoredAnswers: Error updating sidebar: {ex.Message}");
+            }
+        }
     }
 
     // Base class for all question types
@@ -2101,8 +4285,19 @@ namespace SafeExamBrowser
     public class McqQuestion : QuestionBase
     {
         public string Text { get; set; }
+        public string? QuestionImg { get; set; } // URL to question image
         public List<string> Options { get; set; }
+        public List<string?> OptionImages { get; set; } // URLs to option images
         public int CorrectAnswer { get; set; } // 0-based index
+        public string MainTopic { get; set; } = "";
+        public string SubTopic { get; set; } = "";
+        public string BackendQuestionId { get; set; } = ""; // Store backend question ID for saving answers
+
+        public McqQuestion()
+        {
+            Options = new List<string>();
+            OptionImages = new List<string?>();
+        }
     }
 
     // Coding question class already created, just ensuring it inherits from QuestionBase
@@ -2257,4 +4452,6 @@ namespace SafeExamBrowser
         public bool IsMarkedForReview { get; set; }
         public int SectionIndex { get; set; } // Add this!
     }
+
+
 } 

@@ -4,9 +4,10 @@
         Title="Technical Interview Instructions" 
         WindowState="Maximized"
         WindowStartupLocation="CenterScreen"
-        ResizeMode="NoResize"
-        WindowStyle="None"
-        Topmost="True">
+        ResizeMode="CanResize"
+        WindowStyle="SingleBorderWindow"
+        Topmost="True"
+        ShowInTaskbar="True">
         
     <Grid Background="#F0F2F5">
         <Grid.RowDefinitions>

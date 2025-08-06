@@ -6,7 +6,7 @@
         WindowState="Maximized"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
-        WindowStyle="None"
+        WindowStyle="SingleBorderWindow"
         Topmost="True">
     
     <Window.Resources>
@@ -28,6 +28,7 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 
                 <StackPanel>
@@ -42,28 +43,37 @@
                                Margin="0,5,0,0"/>
                 </StackPanel>
 
-                <!-- Timer -->
+                <!-- Timer and Navigation Buttons -->
                 <Border Grid.Column="1" 
                         Background="#0D47A1" 
                         Padding="20,10" 
                         CornerRadius="8"
                         Margin="0,0,20,0">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE823;" 
-                                   FontFamily="Segoe MDL2 Assets"
-                                   FontSize="24"
-                                   Foreground="White"
-                                   Margin="0,0,10,0"/>
-                        <TextBlock x:Name="timerText" 
-                                   Text="30:00"
-                                   Foreground="White"
-                                   FontSize="24"
-                                   FontWeight="Bold"/>
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBlock Text="&#xE823;" 
+                                       FontFamily="Segoe MDL2 Assets"
+                                       FontSize="24"
+                                       Foreground="White"
+                                       Margin="0,0,10,0"/>
+                            <TextBlock x:Name="timerText" 
+                                       Text="30:00"
+                                       Foreground="White"
+                                       FontSize="24"
+                                       FontWeight="Bold"/>
+                        </StackPanel>
+                        <!-- <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
+                            <Button Content="Aptitude" Margin="5,0" Padding="10,4" Click="UserAptitudeButton_Click"/>
+                            <Button Content="Technical" Margin="5,0" Padding="10,4" Click="UserTechnicalButton_Click"/>
+                            <Button Content="Coding" Margin="5,0" Padding="10,4" Click="UserCodingButton_Click"/>
+                        </StackPanel> -->
                     </StackPanel>
                 </Border>
 
+                
+
                 <!-- Camera Preview -->
-                <Border Grid.Column="2" 
+                <Border Grid.Column="3" 
                         Background="#0D47A1" 
                         Padding="10" 
                         CornerRadius="8"
@@ -81,7 +91,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="0"/>
+                <ColumnDefinition Width="300"/>
             </Grid.ColumnDefinitions>
 
             <!-- MCQ Question Content -->
@@ -150,47 +160,81 @@
                                 Padding="15"
                                 Margin="0,0,0,20">
                             <ScrollViewer x:Name="questionScrollViewer"
-                                        HorizontalScrollBarVisibility="Visible" 
-                                        VerticalScrollBarVisibility="Auto"
-                                        PanningMode="Both"
-                                        Width="800"
-                                        Height="80"
-                                        HorizontalAlignment="Left">
-                                <TextBlock x:Name="questionText"
-                                           Text="Question text will appear here"
-                                           FontSize="18"
-                                           TextWrapping="Wrap"
-                                           HorizontalAlignment="Left"
-                                           TextAlignment="Left"
-                                           MinWidth="600">
-                                    <TextBlock.Effect>
-                                        <DropShadowEffect BlurRadius="10" 
-                                                        ShadowDepth="1" 
-                                                        Opacity="0.2"/>
-                                    </TextBlock.Effect>
-                                </TextBlock>
-                            </ScrollViewer>
+              HorizontalScrollBarVisibility="Visible"    
+              VerticalScrollBarVisibility="Visible"      
+              CanContentScroll="False"                     
+              PanningMode="Both"
+              Width="700"                                  
+              Height="120"                                 
+              HorizontalAlignment="Left"
+              Background="#F5F5F5"
+              Padding="5"
+              >
+    <StackPanel Orientation="Vertical" MinWidth="650">
+        <TextBlock x:Name="questionText"
+                   Text="Question text will appear here"
+                   FontSize="18"
+                   TextWrapping="Wrap"
+                   HorizontalAlignment="Left"
+                   TextAlignment="Left"
+                   Margin="0,0,0,10"/>
+        <Image x:Name="questionImage"
+               Visibility="Collapsed"
+               MaxWidth="400"
+               MaxHeight="200"
+               HorizontalAlignment="Left"
+               Stretch="Uniform"/>
+    </StackPanel>
+</ScrollViewer>
+
                         </Border>
 
                         <!-- Options -->
-                        <StackPanel Grid.Row="1" Margin="0,20,0,0">
-                            <RadioButton x:Name="optionA" 
-                                         Content="Option A" 
-                                         Margin="0,0,0,15"
-                                         GroupName="QuestionOptions"/>
-                            <RadioButton x:Name="optionB" 
-                                         Content="Option B" 
-                                         Margin="0,0,0,15"
-                                         GroupName="QuestionOptions"/>
-                            <RadioButton x:Name="optionC" 
-                                         Content="Option C" 
-                                         Margin="0,0,0,15"
-                                         GroupName="QuestionOptions"/>
-                            <RadioButton x:Name="optionD" 
-                                         Content="Option D" 
-                                         Margin="0,0,0,15"
-                                         GroupName="QuestionOptions"/>
-                        </StackPanel>
+                        <ScrollViewer Grid.Row="1"
+              Margin="0,20,0,0"
+              VerticalScrollBarVisibility="Auto"
+              HorizontalScrollBarVisibility="Disabled"
+              Height="160"> <!-- Adjust height as suitable -->
+    <StackPanel>
+        <RadioButton x:Name="optionA" 
+                     Margin="0,0,0,15"
+                     GroupName="QuestionOptions"
+                     Checked="OptionA_Checked">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="optionAText" Text="Option A" VerticalAlignment="Center"/>
+                <Image x:Name="optionAImage" Visibility="Collapsed" MaxWidth="200" MaxHeight="100" Margin="10,0,0,0" Stretch="Uniform"/>
+            </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="optionB" 
+                     Margin="0,0,0,15"
+                     GroupName="QuestionOptions"
+                     Checked="OptionB_Checked">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="optionBText" Text="Option B" VerticalAlignment="Center"/>
+                <Image x:Name="optionBImage" Visibility="Collapsed" MaxWidth="200" MaxHeight="100" Margin="10,0,0,0" Stretch="Uniform"/>
+            </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="optionC" 
+                     Margin="0,0,0,15"
+                     GroupName="QuestionOptions"
+                     Checked="OptionC_Checked">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="optionCText" Text="Option C" VerticalAlignment="Center"/>
+                <Image x:Name="optionCImage" Visibility="Collapsed" MaxWidth="200" MaxHeight="100" Margin="10,0,0,0" Stretch="Uniform"/>
+            </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="optionD" 
+                     Margin="0"
+                     GroupName="QuestionOptions"
+                     Checked="OptionD_Checked">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="optionDText" Text="Option D" VerticalAlignment="Center"/>
+                <Image x:Name="optionDImage" Visibility="Collapsed" MaxWidth="200" MaxHeight="100" Margin="10,0,0,0" Stretch="Uniform"/>
+            </StackPanel>
+        </RadioButton>
+    </StackPanel>
+</ScrollViewer>
+
                     </Grid>
                 </Border>
             </Grid>
@@ -217,9 +261,9 @@
                     Background="#1A237E"
                     BorderThickness="0"
                     Click="SidebarToggleButton_Click"
-                    Visibility="Collapsed">
+                    Visibility="Visible">
                 <Path x:Name="toggleArrow" 
-                      Data="M 0,8 L 8,0 L 16,8 Z" 
+                      Data="M 0,0 L 8,8 L 0,16 Z" 
                       Fill="White" 
                       Stretch="Uniform" 
                       Margin="4"/>
@@ -353,9 +397,9 @@
                             Content="Clear Response"
                             Width="120" 
                             Height="35" 
-                            Margin="0,0,15,0"
-                            Click="ClearResponseButton_Click"
-                            Background="#FF9800"
+                            Margin="0,0,15,0" 
+                            Click="ClearResponseButton_Click" 
+                            Background="#FF9800" 
                             Foreground="White">
                         <Button.Style>
                             <Style TargetType="Button">
@@ -453,14 +497,18 @@
                         </Button.Style>
                     </Button>
 
-                    <Button x:Name="nextButton"
-                            Content="Save &amp; Next"
+
+
+                    <!-- Save and Next / Submit Section Button -->
+                    <Button x:Name="testSaveButton"
+                            Content="Save and Next"
                             Width="120" 
                             Height="35" 
                             Margin="0,0,15,0"
-                            Click="NextButton_Click"
+                            Click="TestSaveButton_Click"
                             Background="#4CAF50"
-                            Foreground="White">
+                            Foreground="White"
+                            ToolTip="Save current answer and move to next question">
                         <Button.Style>
                             <Style TargetType="Button">
                                 <Setter Property="Background" Value="#4CAF50"/>
@@ -505,8 +553,66 @@
                         </Button.Style>
                     </Button>
 
+                    <!-- Section Exit Button (for Aptitude and Technical sections) -->
+                    <Button x:Name="sectionExitButton"
+                            Content="Exit Exam"
+                            Width="120" 
+                            Height="35" 
+                            Click="SectionExitButton_Click"
+                            Visibility="Collapsed"
+                            Background="#FF9800"
+                            Foreground="White"
+                            IsEnabled="True">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Background" Value="#FF9800"/>
+                                <Setter Property="Foreground" Value="White"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="border"
+                                                    Background="{TemplateBinding Background}"
+                                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                                    CornerRadius="4">
+                                                <ContentPresenter HorizontalAlignment="Center" 
+                                                                VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Resources>
+                                                <Storyboard x:Key="FadeIn">
+                                                    <ColorAnimation Storyboard.TargetName="border" 
+                                                                  Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)"
+                                                                  To="#F57C00" Duration="0:0:0.2"/>
+                                                </Storyboard>
+                                                <Storyboard x:Key="FadeOut">
+                                                    <ColorAnimation Storyboard.TargetName="border" 
+                                                                  Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)"
+                                                                  To="#FF9800" Duration="0:0:0.2"/>
+                                                </Storyboard>
+                                            </ControlTemplate.Resources>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Trigger.EnterActions>
+                                                        <BeginStoryboard x:Name="FadeInStoryboard" Storyboard="{StaticResource FadeIn}"/>
+                                                    </Trigger.EnterActions>
+                                                    <Trigger.ExitActions>
+                                                        <BeginStoryboard x:Name="FadeOutStoryboard" Storyboard="{StaticResource FadeOut}"/>
+                                                    </Trigger.ExitActions>
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter TargetName="border" Property="Background" Value="#CCCCCC"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+
+                    <!-- Submit Button (for Coding section only) -->
                     <Button x:Name="submitButton"
-                            Content="Submit"
+                            Content="Submit Exam"
                             Width="120" 
                             Height="35" 
                             Click="SubmitButton_Click"
@@ -560,57 +666,70 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                </StackPanel>
 
-                <!-- Admin Exit -->
-                <StackPanel Grid.Column="1" 
-                            Orientation="Horizontal" 
-                            VerticalAlignment="Center">
-                    <TextBlock Text="Admin Exit: " 
-                              FontWeight="SemiBold"
-                              Margin="0,0,10,0"/>
-                    <PasswordBox x:Name="adminPasswordBox" 
-                                Width="200"
-                                Margin="0,0,10,0"
-                                KeyDown="AdminPasswordBox_KeyDown"/>
-                    <Button Content="Exit" 
-                            Width="100" 
-                            Height="35"
-                            Background="#F44336"
+                    <!-- Submit Final Button (for Coding section last question only) -->
+                    <Button x:Name="submitFinalButton"
+                            Content="Submit Final"
+                            Width="120" 
+                            Height="35" 
+                            Margin="0,0,15,0"
+                            Click="TestSaveButton_Click"
+                            Visibility="Collapsed"
+                            Background="#FF5722"
                             Foreground="White"
-                            BorderThickness="0"
-                            Click="ExitButton_Click">
+                            IsEnabled="True">
                         <Button.Style>
                             <Style TargetType="Button">
-                                <Setter Property="Background" Value="#F44336"/>
+                                <Setter Property="Background" Value="#FF5722"/>
                                 <Setter Property="Foreground" Value="White"/>
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="Button">
-                                            <Border Background="{TemplateBinding Background}"
+                                            <Border x:Name="border"
+                                                    Background="{TemplateBinding Background}"
                                                     BorderBrush="{TemplateBinding BorderBrush}"
                                                     BorderThickness="{TemplateBinding BorderThickness}"
-                                                    CornerRadius="6">
+                                                    CornerRadius="4">
                                                 <ContentPresenter HorizontalAlignment="Center" 
                                                                 VerticalAlignment="Center"/>
                                             </Border>
+                                            <ControlTemplate.Resources>
+                                                <Storyboard x:Key="FadeIn">
+                                                    <ColorAnimation Storyboard.TargetName="border" 
+                                                                  Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)"
+                                                                  To="#D84315" Duration="0:0:0.2"/>
+                                                </Storyboard>
+                                                <Storyboard x:Key="FadeOut">
+                                                    <ColorAnimation Storyboard.TargetName="border" 
+                                                                  Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)"
+                                                                  To="#FF5722" Duration="0:0:0.2"/>
+                                                </Storyboard>
+                                            </ControlTemplate.Resources>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Trigger.EnterActions>
+                                                        <BeginStoryboard x:Name="FadeInStoryboard" Storyboard="{StaticResource FadeIn}"/>
+                                                    </Trigger.EnterActions>
+                                                    <Trigger.ExitActions>
+                                                        <BeginStoryboard x:Name="FadeOutStoryboard" Storyboard="{StaticResource FadeOut}"/>
+                                                    </Trigger.ExitActions>
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter TargetName="border" Property="Background" Value="#CCCCCC"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
                                         </ControlTemplate>
                                     </Setter.Value>
                                 </Setter>
-                                <Style.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter Property="Background" Value="#EF9A9A"/>
-                                    </Trigger>
-                                </Style.Triggers>
                             </Style>
                         </Button.Style>
-                        <Button.Resources>
-                            <Style TargetType="Border">
-                                <Setter Property="CornerRadius" Value="6"/>
-                            </Style>
-                        </Button.Resources>
                     </Button>
+                    
+
                 </StackPanel>
+
+
+
             </Grid>
         </Border>
     </Grid>

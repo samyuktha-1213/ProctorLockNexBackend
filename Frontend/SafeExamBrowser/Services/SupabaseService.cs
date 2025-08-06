@@ -1,4 +1,4 @@
-using Supabase;
+﻿using Supabase;
 using SafeExamBrowser.Config;
 using System;
 using System.IO;

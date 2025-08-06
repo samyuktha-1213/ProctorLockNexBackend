@@ -22,8 +22,6 @@ namespace HRInterview
         private FilterInfoCollection videoDevices;
         private VideoCaptureDevice videoSource;
         private Bitmap latestFrame;
-        private readonly MongoDBService _mongoDBService;
-        private readonly SupabaseService _supabaseService;
         private string username;
         private string capturedImagePath;
         private BitmapSource pendingCapture;
@@ -33,14 +31,7 @@ namespace HRInterview
             InitializeComponent();
             this.username = username;
             
-            // Initialize services
-            _mongoDBService = new MongoDBService();
-            _supabaseService = new SupabaseService(new SupabaseSettings
-            {
-                Url = "https://hbouwugqybqjqedwrfkt.supabase.co",
-                Key = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhib3V3dWdxeWJxanFlZHdyZmt0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDc4MDQzODMsImV4cCI6MjA2MzM4MDM4M30._Ea3JcWudg_x0H1CfcJeNNu6NnTpihoQJ5UefDZlbUI",
-                BucketName = "login-photos"
-            });
+            // Services removed - no longer needed for HR interview
 
             // Set initial button styles
             confirmButton.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(76, 175, 80));
@@ -364,12 +355,10 @@ namespace HRInterview
                     imageBytes = ms.ToArray();
                 }
 
-                // Upload to Supabase and get URL
+                // For now, we'll just log the photo capture
+                // In a real implementation, you might want to upload to a service
                 string fileName = $"Photo_{DateTime.Now:yyyyMMdd_HHmmss}.jpg";
-                string imageUrl = await _supabaseService.UploadImageAsync(imageBytes, fileName);
-
-                // Save URL to MongoDB
-                await _mongoDBService.SaveUserDetailsAsync(username, imageUrl);
+                Console.WriteLine($"HR Interview photo captured: {fileName}");
 
                 await Dispatcher.InvokeAsync(() =>
                 {

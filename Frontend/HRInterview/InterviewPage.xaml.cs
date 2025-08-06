@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using AForge.Video;
@@ -17,6 +18,10 @@ using HRInterview.Services;
 using HRInterview.Config;
 using System.Diagnostics;
 using System.Windows.Input;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
 
 namespace HRInterview
 {
@@ -28,7 +33,7 @@ namespace HRInterview
         private VideoCaptureDevice videoSource;
         private DispatcherTimer timer;
         private TimeSpan remainingTime;
-        private const int INTERVIEW_DURATION_MINUTES = 2;
+        private const int INTERVIEW_DURATION_MINUTES = 15;
 
         // Audio recording components
         private WaveInEvent waveIn;
@@ -36,16 +41,31 @@ namespace HRInterview
         private LameMP3FileWriter mp3Writer;
         private bool isRecording;
         private DispatcherTimer recordingTimer;
+        private DispatcherTimer readingTimer;
         private int currentRecordingSeconds;
-        private const int RECORDING_DURATION_SECONDS = 60;
+        private int currentReadingSeconds;
+        private const int RECORDING_DURATION_SECONDS = 3;
+        private const int READING_DURATION_SECONDS = 3;
 
         // Questions
-        private List<string> questions;
+        private List<HRInterview.Services.HRInterviewService.QuestionData> questions;
         private int currentQuestionIndex;
 
         // Services
-        private readonly SupabaseService _supabaseService;
-        private readonly MongoDBService _mongoDBService;
+        private readonly HRInterviewService _hrInterviewService;
+        private readonly AuthenticationService _authService;
+
+        // WebSocket related fields
+        private ClientWebSocket webSocket;
+        private CancellationTokenSource webSocketCancellationToken;
+        private bool isWebSocketConnected = false;
+        private string currentUserId;
+        private const int MAX_VIOLATIONS = 555;
+        private int currentViolationCount = 0;
+        
+        // Frame sending timing control
+        private DateTime lastFrameSentTime = DateTime.MinValue;
+        private readonly TimeSpan frameSendInterval = TimeSpan.FromSeconds(2); // Reduced to 2 seconds for testing
 
         // Keyboard hook for Alt+Tab blocking
         private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
@@ -87,19 +107,21 @@ namespace HRInterview
         // Add at the top of the class
         private bool isAdminExiting = false;
 
-        public InterviewPage(string username)
+        public InterviewPage(string username, AuthenticationService authService = null)
         {
             InitializeComponent();
             this.username = username;
+            Console.WriteLine($"HR Interview: InterviewPage constructor - Username: {username}");
 
-            // Initialize services
-            _mongoDBService = new MongoDBService();
-            _supabaseService = new SupabaseService(new SupabaseSettings
-            {
-                Url = "https://hbouwugqybqjqedwrfkt.supabase.co",
-                Key = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhib3V3dWdxeWJxanFlZHdyZmt0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDc4MDQzODMsImV4cCI6MjA2MzM4MDM4M30._Ea3JcWudg_x0H1CfcJeNNu6NnTpihoQJ5UefDZlbUI",
-                BucketName = "hr-interview-recordings"
-            });
+            // Store the auth service for getting user ID
+            _authService = authService ?? HRInterview.Services.AuthenticationService.SharedInstance;
+            Console.WriteLine($"HR Interview: Auth service initialized - IsAuthenticated: {_authService.IsAuthenticated()}");
+            Console.WriteLine($"HR Interview: User ID from auth service: {_authService.GetUserId()}");
+
+            // Initialize HR interview service with the provided auth service, shared instance, or create a new one
+            var serviceToUse = authService ?? HRInterview.Services.AuthenticationService.SharedInstance;
+            _hrInterviewService = new HRInterviewService(serviceToUse);
+            Console.WriteLine($"HR Interview: HR interview service initialized with auth service - IsAuthenticated: {serviceToUse.IsAuthenticated()}");
 
             // Initialize timer
             remainingTime = TimeSpan.FromMinutes(INTERVIEW_DURATION_MINUTES);
@@ -111,6 +133,11 @@ namespace HRInterview
             recordingTimer = new DispatcherTimer();
             recordingTimer.Interval = TimeSpan.FromSeconds(1);
             recordingTimer.Tick += RecordingTimer_Tick;
+
+            // Initialize reading timer
+            readingTimer = new DispatcherTimer();
+            readingTimer.Interval = TimeSpan.FromSeconds(1);
+            readingTimer.Tick += ReadingTimer_Tick;
 
             // Initialize focus timer to ensure window stays on top
             focusTimer = new DispatcherTimer();
@@ -127,33 +154,100 @@ namespace HRInterview
             this.Topmost = true;
         }
 
-        private void InitializeQuestions()
+        private async void InitializeQuestions()
         {
-            // TODO: These will be replaced with questions from the backend
-            questions = new List<string>
+            try
             {
-                "Tell me about yourself.",
-                "What are your greatest strengths and areas for improvement?",
-                "Describe a challenging situation you've faced at work and how you handled it.",
-                "How do you handle conflict or difficult conversations with colleagues?",
-                "Where do you see yourself in five years professionally?"
-            };
-            currentQuestionIndex = 0;
-            UpdateQuestionDisplay();
+                Console.WriteLine("HR Interview: InitializeQuestions - Starting question initialization...");
+                
+                // Show loading message
+                questionText.Text = "Loading HR questions from server...";
+                questionNumberText.Text = "Please wait...";
+                
+                // Get user ID from username
+                string userId = await GetUserIdFromUsername(username);
+                Console.WriteLine($"HR Interview: GetUserIdFromUsername returned: {userId}");
+                
+                if (string.IsNullOrEmpty(userId))
+                {
+                    Console.WriteLine("HR Interview: Failed to get user ID. Please try again.");
+                    return;
+                }
+                
+                // Fetch HR questions from backend
+                questions = await _hrInterviewService.GetHRQuestionsAsync(userId);
+                
+                if (questions != null && questions.Count > 0)
+                {
+                    currentQuestionIndex = 0;
+                    UpdateQuestionDisplay();
+                }
+                else
+                {
+                    questionText.Text = "No HR questions available. Please contact support.";
+                    questionNumberText.Text = "0 of 0";
+                    startRecordingButton.IsEnabled = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error initializing HR questions: {ex.Message}");
+                Console.WriteLine($"Failed to load HR questions: {ex.Message}");
+                
+                // Fallback questions if API fails
+                questions = new List<HRInterview.Services.HRInterviewService.QuestionData>
+                {
+                    new HRInterview.Services.HRInterviewService.QuestionData { question_id = "fallback_1", question = "Tell me about yourself.", answerUrl = "" },
+                    new HRInterview.Services.HRInterviewService.QuestionData { question_id = "fallback_2", question = "What are your greatest strengths and areas for improvement?", answerUrl = "" },
+                    new HRInterview.Services.HRInterviewService.QuestionData { question_id = "fallback_3", question = "Describe a challenging situation you've faced at work and how you handled it.", answerUrl = "" },
+                    new HRInterview.Services.HRInterviewService.QuestionData { question_id = "fallback_4", question = "How do you handle conflict or difficult conversations with colleagues?", answerUrl = "" },
+                    new HRInterview.Services.HRInterviewService.QuestionData { question_id = "fallback_5", question = "Where do you see yourself in five years professionally?", answerUrl = "" }
+                };
+                currentQuestionIndex = 0;
+                UpdateQuestionDisplay();
+            }
+        }
+
+        private async Task<string> GetUserIdFromUsername(string username)
+        {
+            try
+            {
+                Console.WriteLine($"HR Interview: GetUserIdFromUsername - Username: {username}");
+                Console.WriteLine($"HR Interview: Auth service is null: {_authService == null}");
+                Console.WriteLine($"HR Interview: Auth service is authenticated: {_authService?.IsAuthenticated()}");
+                
+                // Get the ObjectId from the authentication service if available
+                if (_authService != null && _authService.IsAuthenticated())
+                {
+                    var userId = _authService.GetUserId();
+                    Console.WriteLine($"HR Interview: User ID from auth service: {userId}");
+                    if (!string.IsNullOrEmpty(userId))
+                    {
+                        Console.WriteLine($"HR Interview: Using ObjectId from auth service: {userId}");
+                        return userId;
+                    }
+                }
+                
+                // Fallback to username (email) if no ObjectId available
+                Console.WriteLine($"Using username as fallback: {username}");
+                return username;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error getting user ID: {ex.Message}");
+                return null;
+            }
         }
 
         private void UpdateQuestionDisplay()
         {
             if (currentQuestionIndex < questions.Count)
             {
-                questionText.Text = questions[currentQuestionIndex];
+                questionText.Text = questions[currentQuestionIndex].question;
                 questionNumberText.Text = $"{currentQuestionIndex + 1} of {questions.Count}";
-                startRecordingButton.IsEnabled = true;
-                recordingStatusText.Text = "Ready to record";
                 
-                // Reset progress bar and time text for new question
-                recordingProgress.Value = 0;
-                recordingTimeText.Text = "0:00 / 1:00";
+                // Start reading phase
+                StartReadingPhase();
             }
             else
             {
@@ -165,7 +259,38 @@ namespace HRInterview
             }
         }
 
-        private void StartRecording_Click(object sender, RoutedEventArgs e)
+        private void StartReadingPhase()
+        {
+            // Reset reading timer
+            currentReadingSeconds = READING_DURATION_SECONDS;
+            readingTimeText.Text = currentReadingSeconds.ToString();
+            
+            // Reset recording UI
+            recordingProgress.Value = 0;
+            recordingTimeText.Text = "0:00 / 1:00";
+            recordingStatusText.Text = "Recording will start automatically";
+            recordingStatusBorder.Background = System.Windows.Media.Brushes.Transparent;
+            startRecordingButton.Visibility = Visibility.Collapsed;
+            stopRecordingButton.Visibility = Visibility.Collapsed;
+            
+            // Start reading timer
+            readingTimer.Start();
+        }
+
+        private void ReadingTimer_Tick(object sender, EventArgs e)
+        {
+            currentReadingSeconds--;
+            readingTimeText.Text = currentReadingSeconds.ToString();
+
+            if (currentReadingSeconds <= 0)
+            {
+                readingTimer.Stop();
+                Console.WriteLine($"Reading time complete for question {currentQuestionIndex + 1}, starting recording...");
+                StartRecordingAutomatically();
+            }
+        }
+
+        private void StartRecordingAutomatically()
         {
             try
             {
@@ -184,20 +309,54 @@ namespace HRInterview
                 isRecording = true;
 
                 // Update UI
-                startRecordingButton.IsEnabled = false;
-                startRecordingButton.Content = "Recording...";
-                statusText.Text = "Recording in progress...";
-                recordingStatusText.Text = "Recording...";
+                statusText.Text = "🎙️ RECORDING IN PROGRESS - Please speak now!";
+                recordingStatusText.Text = "🎙️ RECORDING...";
+                recordingStatusBorder.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Colors.LightCoral);
                 currentRecordingSeconds = 0;
                 recordingProgress.Value = 0;
                 recordingTimeText.Text = "0:00 / 1:00";
 
+                // Show stop recording button
+                stopRecordingButton.Visibility = Visibility.Visible;
+
                 // Start the recording timer
                 recordingTimer.Start();
+                
+                // Debug output
+                Console.WriteLine($"Recording started automatically for question {currentQuestionIndex + 1}");
+                
+                // Play a beep sound to indicate recording started
+                System.Media.SystemSounds.Asterisk.Play();
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error starting recording: {ex.Message}", "Recording Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                Console.WriteLine($"Error starting recording: {ex.Message}");
+            }
+        }
+
+        private void StartRecording_Click(object sender, RoutedEventArgs e)
+        {
+            // This method is now deprecated since recording starts automatically
+            // But keeping it for potential manual override if needed
+            if (!isRecording && currentReadingSeconds > 0)
+            {
+                readingTimer.Stop();
+                StartRecordingAutomatically();
+            }
+        }
+
+        private void StopRecording_Click(object sender, RoutedEventArgs e)
+        {
+            if (isRecording)
+            {
+                // Stop the recording timer
+                recordingTimer.Stop();
+                
+                // Stop the recording
+                StopRecording();
+                
+                // Move to next question after processing
+                Console.WriteLine($"Recording stopped manually for question {currentQuestionIndex + 1}");
             }
         }
 
@@ -210,8 +369,9 @@ namespace HRInterview
             if (currentRecordingSeconds >= RECORDING_DURATION_SECONDS)
             {
                 recordingTimer.Stop();
+                Console.WriteLine($"Recording time complete for question {currentQuestionIndex + 1}, stopping recording...");
                 StopRecording();
-                MoveToNextQuestion();
+                // Don't call MoveToNextQuestion here - it will be called after recording is processed
             }
         }
 
@@ -222,37 +382,50 @@ namespace HRInterview
                 isRecording = false;
                 waveIn?.StopRecording();
                 
-                // Update UI - Reset button to proper XAML structure
-                startRecordingButton.Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Children = 
-                    {
-                        new TextBlock 
-                        { 
-                            Text = "\uE720", 
-                            FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
-                            FontSize = 24, 
-                            Foreground = System.Windows.Media.Brushes.White,
-                            Margin = new Thickness(0, 0, 8, 0)
-                        },
-                        new TextBlock 
-                        { 
-                            Text = "Start Recording", 
-                            Foreground = System.Windows.Media.Brushes.White, 
-                            FontSize = 18
-                        }
-                    }
-                };
                 statusText.Text = "Processing recording...";
                 recordingStatusText.Text = "Processing...";
+                recordingStatusBorder.Background = System.Windows.Media.Brushes.Transparent;
             }
         }
 
-        private void MoveToNextQuestion()
+        private async void MoveToNextQuestion()
         {
             currentQuestionIndex++;
-            UpdateQuestionDisplay();
+            
+            // Check if this was the last question (either 9th question or the actual last question)
+            bool isLastQuestion = (currentQuestionIndex == 9) || (currentQuestionIndex >= questions.Count);
+            
+            if (isLastQuestion)
+            {
+                // Show break page instead of just updating display
+                await ShowHRInterviewBreakPage();
+            }
+            else
+            {
+                UpdateQuestionDisplay();
+            }
+        }
+
+        private async Task ShowHRInterviewBreakPage()
+            {
+                try
+                {
+                // Get user ID for the break page
+                    var userId = await GetUserIdFromUsername(username);
+                
+                // Show the break page
+                var breakPage = new HRInterviewBreakPage(userId, username, _hrInterviewService, _authService);
+                breakPage.Show();
+                
+                // Close the current interview page
+                this.Close();
+                }
+                catch (Exception ex)
+                {
+                Console.WriteLine($"Error showing HR interview break page: {ex.Message}");
+                // Fallback to original behavior
+                UpdateQuestionDisplay();
+                }
         }
 
         private void WaveIn_DataAvailable(object sender, WaveInEventArgs e)
@@ -265,7 +438,7 @@ namespace HRInterview
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show($"Error writing audio data: {ex.Message}", "Data Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    Console.WriteLine($"Error writing audio data: {ex.Message}");
                 }
             }
         }
@@ -289,26 +462,88 @@ namespace HRInterview
                     // Check if we actually captured any audio
                     if (mp3Bytes.Length == 0)
                     {
-                        MessageBox.Show("No audio was captured. Please check your microphone and try again.", 
-                                      "No Audio Captured", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        Console.WriteLine("No audio was captured. Please check your microphone and try again.");
                         recordingStatusText.Text = "No audio captured";
                         startRecordingButton.IsEnabled = true;
                         return;
                     }
 
-                    // Upload to Supabase
-                    var timestamp = DateTime.Now.ToString("yyyyMMddHHmmss");
-                    var fileName = $"{username}_Q{currentQuestionIndex + 1}_{timestamp}.mp3";
-                    
-                    var recordingUrl = await _supabaseService.UploadAudioAsync(mp3Bytes, fileName);
+                    // Debug: Check audio data before upload
+                    Console.WriteLine($"Audio data captured: {mp3Bytes.Length} bytes");
+                    if (mp3Bytes == null)
+                    {
+                        Console.WriteLine("Audio data is null! This should not happen.");
+                        recordingStatusText.Text = "Audio data error";
+                        startRecordingButton.IsEnabled = true;
+                        return;
+                    }
 
-                    // Save metadata to MongoDB
-                    await _mongoDBService.SaveRecordingMetadataAsync(username, currentQuestionIndex + 1, recordingUrl);
+                    // Upload to backend using the new audio upload endpoint
+                    var timestamp = DateTime.Now.ToString("yyyyMMddHHmmss");
+                    var randomString = Guid.NewGuid().ToString("N").Substring(0, 8); // 8-char unique string
+                    var fileName = $"{username}_Q{currentQuestionIndex + 1}_{timestamp}_{randomString}.mp3";
+                    
+                    // Get the current question ID
+                    var currentQuestion = questions[currentQuestionIndex];
+                    var questionId = currentQuestion.question_id;
+                    
+                    Console.WriteLine($"Processing HR question {currentQuestionIndex + 1} of {questions.Count}");
+                    Console.WriteLine($"Question ID: {questionId}");
+                    Console.WriteLine($"Question text: {currentQuestion.question}");
+                    Console.WriteLine($"Username: {username}");
+                    Console.WriteLine($"FileName: {fileName}");
+                    Console.WriteLine($"Audio size: {mp3Bytes.Length} bytes");
+                    
+                    // Get user ID for backend
+                    var userId = await GetUserIdFromUsername(username);
+                    Console.WriteLine($"User ID retrieved: {userId}");
+                    
+                    if (string.IsNullOrEmpty(userId))
+                    {
+                        Console.WriteLine("Failed to get user ID for audio upload. Please try again.");
+                        recordingStatusText.Text = "Upload failed";
+                        startRecordingButton.IsEnabled = true;
+                        return;
+                    }
+                    
+                    // Upload audio to backend
+                    try
+                    {
+                        Console.WriteLine($"About to call UploadAudioAnswerAsync with userId={userId}, questionId={questionId}, audioSize={mp3Bytes.Length}");
+                        var audioUrl = await _hrInterviewService.UploadAudioAnswerAsync(userId, questionId, mp3Bytes, fileName);
+                        Console.WriteLine($"HR Interview audio uploaded successfully to backend. URL: {audioUrl}");
 
                     // Update UI
                     statusText.Text = "Recording saved successfully!";
-                    recordingStatusText.Text = "Ready to record";
-                    startRecordingButton.IsEnabled = true;
+                    recordingStatusText.Text = "Recording will start automatically";
+                    startRecordingButton.Visibility = Visibility.Collapsed;
+                    }
+                    catch (Exception uploadEx)
+                    {
+                        // Log detailed error information
+                        var errorMessage = $"HR Interview Audio Upload Failed!\n\n" +
+                                         $"Error: {uploadEx.Message}\n\n" +
+                                         $"Details:\n" +
+                                         $"• User ID: {userId}\n" +
+                                         $"• Question ID: {questionId}\n" +
+                                         $"• File Name: {fileName}\n" +
+                                         $"• Audio Size: {mp3Bytes.Length} bytes\n" +
+                                         $"• Question: {currentQuestion.question}\n\n" +
+                                         $"Please check the backend logs for more details.";
+
+                        Console.WriteLine(errorMessage);
+                        
+                        recordingStatusText.Text = "Upload failed";
+                        startRecordingButton.IsEnabled = true;
+                        return;
+                    }
+                    
+                    // Move to next question after a short delay
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        System.Threading.Thread.Sleep(1000); // 1 second delay
+                        MoveToNextQuestion();
+                    }), DispatcherPriority.ApplicationIdle);
                 }
 
                 if (isAdminExiting)
@@ -326,7 +561,7 @@ namespace HRInterview
             {
                 MessageBox.Show($"Error saving recording: {ex.Message}", "Save Error", MessageBoxButton.OK, MessageBoxImage.Error);
                 recordingStatusText.Text = "Error occurred";
-                startRecordingButton.IsEnabled = true;
+                startRecordingButton.Visibility = Visibility.Visible;
             }
 
             if (waveIn != null)
@@ -336,11 +571,14 @@ namespace HRInterview
             }
         }
 
-        private void InterviewPage_Loaded(object sender, RoutedEventArgs e)
+        private async void InterviewPage_Loaded(object sender, RoutedEventArgs e)
         {
             try
             {
                 InitializeCamera();
+                
+                // Initialize WebSocket connection for monitoring
+                await InitializeWebSocketConnection();
                 
                 // Set up keyboard hook for Alt+Tab blocking
                 HookKeyboard();
@@ -353,8 +591,7 @@ namespace HRInterview
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error initializing camera: {ex.Message}\nPlease restart the application.", 
-                              "Camera Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                Console.WriteLine($"Error initializing camera: {ex.Message}\nPlease restart the application.");
                 this.Close();
             }
         }
@@ -393,43 +630,44 @@ namespace HRInterview
             }
         }
 
-        private void VideoSource_NewFrame(object sender, NewFrameEventArgs eventArgs)
+        private async void VideoSource_NewFrame(object sender, NewFrameEventArgs eventArgs)
         {
             try
             {
+                if (webSocket?.State != WebSocketState.Open) return;
+
+                var now = DateTime.Now;
+                if (now - lastFrameSentTime < frameSendInterval) return;
+
+                lastFrameSentTime = now;
+                
                 using (var bitmap = (Bitmap)eventArgs.Frame.Clone())
                 {
+                    await SendFrameToWebSocket(bitmap);
+
+                    // Display the frame in the UI
                     var hBitmap = bitmap.GetHbitmap();
                     try
                     {
-                        Dispatcher.BeginInvoke(new Action(() =>
+                        Dispatcher.Invoke(() =>
                         {
-                            try
-                            {
-                                var bitmapSource = Imaging.CreateBitmapSourceFromHBitmap(
-                                    hBitmap,
-                                    IntPtr.Zero,
-                                    Int32Rect.Empty,
-                                    BitmapSizeOptions.FromEmptyOptions());
-
-                                cameraFeed.Source = bitmapSource;
-                            }
-                            finally
-                            {
-                                DeleteObject(hBitmap);
-                            }
-                        }));
+                            var bitmapSource = Imaging.CreateBitmapSourceFromHBitmap(
+                                hBitmap,
+                                IntPtr.Zero,
+                                Int32Rect.Empty,
+                                BitmapSizeOptions.FromEmptyOptions());
+                            cameraFeed.Source = bitmapSource;
+                        });
                     }
-                    catch
+                    finally
                     {
                         DeleteObject(hBitmap);
-                        throw;
                     }
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error in NewFrame event: {ex}", "Frame Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                Console.WriteLine($"Error in NewFrame: {ex.Message}");
             }
         }
 
@@ -448,13 +686,17 @@ namespace HRInterview
             }
         }
 
-        private void EndInterview()
+        private async void EndInterview()
         {
             try
             {
+                // Close WebSocket connection
+                CloseWebSocketConnection();
+                
                 // Stop all timers
                 timer.Stop();
                 recordingTimer.Stop();
+                readingTimer.Stop();
                 focusTimer.Stop();
 
                 // Stop any ongoing recording
@@ -471,38 +713,39 @@ namespace HRInterview
                     videoSource = null;
                 }
 
-                // Small delay to ensure all timers are stopped before showing message
-                Dispatcher.BeginInvoke(new Action(() =>
+                // Show break page instead of evaluation results
+                Dispatcher.BeginInvoke(new Action(async () =>
                 {
-                    // Show completion message
-                    MessageBox.Show("Interview completed! All recordings have been saved.",
-                                  "Interview Complete",
-                                  MessageBoxButton.OK,
-                                  MessageBoxImage.Information);
-
-                    // Show final process completion popup
-                    MessageBox.Show("The interview process is completed, application will get closed now.",
-                                  "Process Complete",
-                                  MessageBoxButton.OK,
-                                  MessageBoxImage.Information);
-
-                    // Close the application
-                    Application.Current.Shutdown();
+                    try
+                    {
+                        await ShowHRInterviewBreakPage();
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Error showing HR interview break page: {ex.Message}");
+                        // Fallback to application shutdown
+                        Application.Current.Shutdown();
+                    }
                 }), DispatcherPriority.ApplicationIdle);
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error ending interview: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                Console.WriteLine($"Error ending interview: {ex.Message}");
+                // Silently handle the error without showing popups
             }
         }
 
-        private void InterviewPage_Closing(object sender, System.ComponentModel.CancelEventArgs e)
+        private async void InterviewPage_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             try
             {
+                // Close WebSocket connection
+                CloseWebSocketConnection();
+                
                 // Clean up resources
                 timer.Stop();
                 recordingTimer.Stop();
+                readingTimer.Stop();
                 focusTimer.Stop();
                 
                 // Remove keyboard hook
@@ -524,7 +767,8 @@ namespace HRInterview
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error during cleanup: {ex}", "Cleanup Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                Console.WriteLine($"Error during cleanup: {ex.Message}");
+                // Silently handle the error without showing popups
             }
         }
 
@@ -548,14 +792,63 @@ namespace HRInterview
             // Temporarily stop the focus timer to prevent interference with MessageBox
             focusTimer.Stop();
             
-            MessageBox.Show(
-                "You cannot end the interview now. Please complete all questions or wait for the interview to finish automatically after 45 minutes.",
-                "Interview in Progress",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
-            
-            // Restart the focus timer after MessageBox closes
+            var result = MessageBox.Show(
+                "Are you sure you want to end the interview?\n\n" +
+                "⚠️ This will close the application completely.\n" +
+                "Any recordings will be saved.\n\n" +
+                "Do you want to continue?",
+                "Confirm End Interview",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (result == MessageBoxResult.Yes)
+            {
+                try
+                {
+                    // Stop all timers
+                    timer.Stop();
+                    recordingTimer.Stop();
+                    readingTimer.Stop();
+                    focusTimer.Stop();
+
+                    // Stop any ongoing recording
+                    if (isRecording)
+                    {
+                        StopRecording();
+                    }
+
+                    // Clean up camera resources
+                    if (videoSource != null)
+                    {
+                        if (videoSource.IsRunning)
+                        {
+                            videoSource.SignalToStop();
+                            videoSource.WaitForStop();
+                        }
+                        videoSource = null;
+                    }
+
+                    // Remove keyboard hook
+                    if (_hookID != IntPtr.Zero)
+                    {
+                        UnhookWindowsHookEx(_hookID);
+                        _hookID = IntPtr.Zero;
+                    }
+
+                    // Close the application completely
+                    Application.Current.Shutdown();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Error ending interview: {ex.Message}");
+                    focusTimer.Start();
+                }
+            }
+            else
+            {
+                // Restart the focus timer if user cancels
                 focusTimer.Start();
+            }
         }
 
         private void HelpButton_Click(object sender, RoutedEventArgs e)
@@ -585,11 +878,11 @@ namespace HRInterview
                 "📋 How to Attend the Interview\n\n" +
                 "🎥 1. Ensure your camera and microphone are working properly\n" +
                 "💡 2. Find a quiet environment with good lighting\n" +
-                "📖 3. Read each question carefully before recording\n" +
-                "🎙️ 4. Click 'Start Recording' to begin your answer\n" +
+                "📖 3. You have 30 seconds to read each question\n" +
+                "🎙️ 4. Recording will start automatically after reading time\n" +
                 "⏱️ 5. You have 1 minute to answer each question\n" +
                 "🎙️ 6. Speak clearly and confidently\n" +
-                "⏰ 7. The interview will automatically end after 45 minutes\n\n" +
+                "⏰ 7. The interview will automatically end after 2 minutes\n\n" +
                 "💡 Tip: Take a deep breath and stay calm throughout the interview!",
                 "📚 Interview Instructions",
                 MessageBoxButton.OK,
@@ -641,8 +934,7 @@ namespace HRInterview
             
             if (_hookID == IntPtr.Zero)
             {
-                MessageBox.Show("Failed to set up keyboard hook. Some keyboard shortcuts may not be blocked.", 
-                               "Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Console.WriteLine("Failed to set up keyboard hook. Some keyboard shortcuts may not be blocked.");
             }
         }
 
@@ -659,8 +951,7 @@ namespace HRInterview
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error setting up keyboard hook: {ex.Message}", 
-                               "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                Console.WriteLine($"Error setting up keyboard hook: {ex.Message}");
                 return IntPtr.Zero;
             }
         }
@@ -714,79 +1005,279 @@ namespace HRInterview
             }
         }
 
-        private void AdminPasswordBox_KeyDown(object sender, KeyEventArgs e)
+        private async Task InitializeWebSocketConnection()
         {
-            if (e.Key == Key.Enter)
+            try
             {
-                AdminExit_Click(sender, e);
-            }
-        }
-
-        private void AdminExit_Click(object sender, RoutedEventArgs e)
-        {
-            if (adminPasswordBox.Password == "admin123")
-            {
-                // Temporarily stop the focus timer to prevent interference with MessageBox
-                focusTimer.Stop();
+                Console.WriteLine("HR Interview: Initializing WebSocket connection...");
                 
-                var result = MessageBox.Show(
-                    "Are you sure you want to exit the interview as admin?",
-                    "Confirm Admin Exit",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
-
-                if (result == MessageBoxResult.Yes)
+                if (_authService == null)
                 {
-                    try
-                    {
-                        // Stop all timers
-                        timer.Stop();
-                        recordingTimer.Stop();
-                        focusTimer.Stop();
+                    Console.WriteLine("HR Interview: WebSocket: Authentication service is null, cannot connect");
+                    return;
+                }
 
-                        if (isRecording)
-                        {
-                            isAdminExiting = true;
-                            StopRecording();
-                            // Do NOT close the window here; wait for WaveIn_RecordingStopped
-                        }
-                        else
-                        {
-                            // Clean up camera resources
-                            if (videoSource != null)
-                            {
-                                if (videoSource.IsRunning)
-                                {
-                                    videoSource.SignalToStop();
-                                    videoSource.WaitForStop();
-                                }
-                                videoSource = null;
-                            }
-                            // Remove keyboard hook
-                            if (_hookID != IntPtr.Zero)
-                            {
-                                UnhookWindowsHookEx(_hookID);
-                                _hookID = IntPtr.Zero;
-                            }
-                            this.Close();
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show($"Error during admin exit: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                    }
-                }
-                else
+                currentUserId = _authService.GetUserId();
+                if (string.IsNullOrEmpty(currentUserId))
                 {
-                    // Restart the focus timer if user cancels
-                    focusTimer.Start();
+                    Console.WriteLine("HR Interview: WebSocket: User ID is null or empty, cannot connect");
+                    return;
                 }
+
+                webSocket = new ClientWebSocket();
+                webSocketCancellationToken = new CancellationTokenSource();
+
+                var uri = new Uri($"ws://localhost:5000/ws/proctor/{currentUserId}");
+                await webSocket.ConnectAsync(uri, webSocketCancellationToken.Token);
+                
+                isWebSocketConnected = true;
+                Console.WriteLine("HR Interview: WebSocket connected successfully");
+                
+                _ = Task.Run(ReceiveWebSocketMessages, webSocketCancellationToken.Token);
             }
-            else
+            catch (Exception ex)
             {
-                MessageBox.Show("Invalid admin password!", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                adminPasswordBox.Password = "";
+                isWebSocketConnected = false;
+                Console.WriteLine($"HR Interview: WebSocket connection failed: {ex.Message}");
             }
         }
+
+        private async Task ReceiveWebSocketMessages()
+        {
+            var buffer = new byte[4096];
+            try
+            {
+                Console.WriteLine("HR Interview: WebSocket: Starting message receiver loop");
+                
+                while (webSocket.State == WebSocketState.Open && !webSocketCancellationToken.Token.IsCancellationRequested)
+                {
+                    var result = await webSocket.ReceiveAsync(new ArraySegment<byte>(buffer), webSocketCancellationToken.Token);
+                    
+                    if (result.MessageType == WebSocketMessageType.Text)
+                    {
+                        var message = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                        Console.WriteLine($"HR Interview: WebSocket: Received message: {message}");
+                        await HandleWebSocketMessage(message);
+                    }
+                    else if (result.MessageType == WebSocketMessageType.Close)
+                    {
+                        Console.WriteLine("HR Interview: WebSocket: Received close message");
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"HR Interview: WebSocket: Error receiving messages: {ex.Message}");
+            }
+            finally
+            {
+                isWebSocketConnected = false;
+                Console.WriteLine("HR Interview: WebSocket: Message receiver loop ended");
+            }
+        }
+
+        private async Task HandleWebSocketMessage(string message)
+        {
+            try
+            {
+                Console.WriteLine($"HR Interview: WebSocket: Processing message: {message}");
+                var jsonDoc = JsonDocument.Parse(message);
+                var root = jsonDoc.RootElement;
+
+                if (root.TryGetProperty("violation", out var violationElement))
+                {
+                    if (violationElement.ValueKind != JsonValueKind.Null)
+                    {
+                        var violation = violationElement.GetString();
+                        currentViolationCount = root.GetProperty("count").GetInt32();
+                        var round = root.GetProperty("round").GetString();
+                        var totalViolations = root.GetProperty("total_violations").GetInt32();
+                        
+                        Console.WriteLine($"HR Interview: WebSocket: Violation detected: {violation}, count: {currentViolationCount}, round: {round}, total: {totalViolations}");
+                        
+                        await Dispatcher.InvokeAsync(() =>
+                        {
+                            ShowViolationWarning(violation, currentViolationCount, round, totalViolations);
+                        });
+
+                        if (currentViolationCount >= MAX_VIOLATIONS)
+                        {
+                            Console.WriteLine($"HR Interview: WebSocket: Maximum violations reached ({currentViolationCount})");
+                            await Dispatcher.InvokeAsync(() =>
+                            {
+                                ShowTerminationWarning();
+                                TerminateInterview();
+                            });
+                        }
+                    }
+                    else
+                    {
+                        // No violation detected
+                        currentViolationCount = root.GetProperty("count").GetInt32();
+                        var round = root.GetProperty("round").GetString();
+                        var totalViolations = root.GetProperty("total_violations").GetInt32();
+                        Console.WriteLine($"HR Interview: WebSocket: No violation, count: {currentViolationCount}, round: {round}, total: {totalViolations}");
+                    }
+                }
+                else if (root.TryGetProperty("termination", out var terminationElement))
+                {
+                    var terminationMessage = terminationElement.GetString();
+                    var round = root.GetProperty("round").GetString();
+                    var count = root.GetProperty("count").GetInt32();
+                    Console.WriteLine($"HR Interview: WebSocket: Termination message: {terminationMessage}, round: {round}, count: {count}");
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        ShowTerminationWarning(terminationMessage);
+                        TerminateInterview();
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"HR Interview: WebSocket: Error handling message: {ex.Message}");
+            }
+        }
+
+        private void ShowViolationWarning(string violation, int count, string round, int totalViolations)
+        {
+            MessageBox.Show($"⚠️ Proctoring Violation Detected!\n\nViolation: {violation}\nRound: {round}\nRound Count: {count}/{MAX_VIOLATIONS}\nTotal Violations: {totalViolations}\n\nPlease ensure you are following the interview guidelines.", 
+                "Proctoring Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        private void ShowTerminationWarning(string message = null)
+        {
+            var warningMessage = message ?? "Your interview has been terminated due to multiple proctoring violations.";
+            MessageBox.Show($"🚫 Interview Terminated!\n\n{warningMessage}\n\nPlease contact your administrator.", 
+                "Interview Terminated", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+
+        private void TerminateInterview()
+        {
+            try
+            {
+                Console.WriteLine("HR Interview: Terminating interview due to proctoring violations");
+                
+                // Close WebSocket connection
+                CloseWebSocketConnection();
+                
+                // Stop all timers
+                timer.Stop();
+                recordingTimer.Stop();
+                readingTimer.Stop();
+                focusTimer.Stop();
+
+                // Stop any ongoing recording
+                StopRecording();
+
+                // Clean up camera resources
+                if (videoSource != null)
+                {
+                    if (videoSource.IsRunning)
+                    {
+                        videoSource.SignalToStop();
+                        videoSource.WaitForStop();
+                    }
+                    videoSource = null;
+                }
+
+                // Show final message
+                MessageBox.Show("Your interview has been terminated due to multiple proctoring violations. Please contact your administrator.", 
+                    "Interview Terminated", MessageBoxButton.OK, MessageBoxImage.Error);
+
+                // Close the application
+                Application.Current.Shutdown();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"HR Interview: Error terminating interview: {ex.Message}");
+                Application.Current.Shutdown();
+            }
+        }
+
+        private async void CloseWebSocketConnection()
+        {
+            try
+            {
+                if (webSocket != null && webSocket.State == WebSocketState.Open)
+                {
+                    await webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Interview terminated", CancellationToken.None);
+                }
+                webSocketCancellationToken?.Cancel();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"HR Interview: Error closing WebSocket connection: {ex.Message}");
+            }
+        }
+
+        private async Task SendFrameToWebSocket(Bitmap frame)
+        {
+            if (webSocket?.State != WebSocketState.Open)
+            {
+                Console.WriteLine("HR Interview: WebSocket not open, skipping frame");
+                return;
+            }
+
+            try
+            {
+                using (var ms = new MemoryStream())
+                {
+                    frame.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+                    var imageBytes = ms.ToArray();
+                    var base64String = Convert.ToBase64String(imageBytes);
+
+                    var message = new { 
+                        frame = base64String,
+                        timestamp = DateTime.UtcNow.ToString("o"),
+                        userId = currentUserId,
+                        round = "round_3"  // HR interview is Round 3
+                    };
+
+                    var jsonMessage = JsonSerializer.Serialize(message);
+                    var messageBytes = Encoding.UTF8.GetBytes(jsonMessage);
+
+                    await webSocket.SendAsync(
+                        new ArraySegment<byte>(messageBytes),
+                        WebSocketMessageType.Text,
+                        true,
+                        webSocketCancellationToken.Token);
+                    
+                    Console.WriteLine("HR Interview: Frame sent successfully for round_3");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"HR Interview: Error sending frame: {ex.Message}");
+                if (ex is WebSocketException)
+                {
+                    isWebSocketConnected = false;
+                    Console.WriteLine("HR Interview: WebSocket connection lost");
+                }
+            }
+        }
+
+        private void StopCamera()
+        {
+            try
+            {
+                if (videoSource != null)
+                {
+                    if (videoSource.IsRunning)
+                    {
+                        videoSource.SignalToStop();
+                        videoSource.WaitForStop();
+                    }
+                    videoSource.NewFrame -= VideoSource_NewFrame;
+                    videoSource = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"HR Interview: Error stopping camera: {ex}");
+            }
+        }
+
+
     }
 } 

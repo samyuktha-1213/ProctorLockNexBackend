@@ -150,9 +150,12 @@
                 <ComboBox x:Name="languageSelector" 
                           Style="{StaticResource LanguageComboBoxStyle}"
                           SelectionChanged="LanguageSelector_SelectionChanged">
-                    <ComboBoxItem Content="C#"/>
-                    <ComboBoxItem Content="Java"/>
                     <ComboBoxItem Content="Python"/>
+                    <ComboBoxItem Content="Java"/>
+                    <ComboBoxItem Content="JavaScript"/>
+                    
+                    <ComboBoxItem Content="C"/>
+                    <ComboBoxItem Content="C++"/>
                 </ComboBox>
                 <CheckBox x:Name="wordWrapCheckBox" 
                           Content="Word Wrap" 
@@ -237,6 +240,7 @@
             <Grid Grid.Column="1">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
+                    <RowDefinition Height="200"/>
                     <RowDefinition Height="70"/>
                 </Grid.RowDefinitions>
 
@@ -249,8 +253,62 @@
                         CornerRadius="4"
                         Margin="0,0,0,10"/>
 
+                <!-- Results Display Area -->
+                <Border Grid.Row="1"
+                        Name="resultsBorder"
+                        BorderThickness="2"
+                        BorderBrush="#E0E0E0"
+                        Background="White"
+                        CornerRadius="4"
+                        Margin="0,0,0,10"
+                        Visibility="Collapsed">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        
+                        <!-- Results Header -->
+                        <Border Grid.Row="0"
+                                Background="#F8F9FA"
+                                BorderThickness="0,0,0,1"
+                                BorderBrush="#E0E0E0"
+                                Padding="10,5">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="resultsHeaderText"
+                                           Text="Compilation Results"
+                                           FontSize="14"
+                                           FontWeight="SemiBold"
+                                           Foreground="#1976D2"
+                                           VerticalAlignment="Center"/>
+                                <Button x:Name="clearResultsButton"
+                                        Content="Clear"
+                                        Style="{StaticResource ActionButtonStyle}"
+                                        Background="#FF5722"
+                                        Width="60"
+                                        Height="25"
+                                        Margin="10,0,0,0"
+                                        Click="ClearResultsButton_Click"/>
+                            </StackPanel>
+                        </Border>
+                        
+                        <!-- Results Content -->
+                        <ScrollViewer Grid.Row="1"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Auto"
+                                      Padding="10">
+                            <TextBlock x:Name="resultsTextBlock"
+                                       TextWrapping="Wrap"
+                                       FontFamily="Consolas"
+                                       FontSize="12"
+                                       Foreground="#1E1E1E"
+                                       Background="White"/>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
                 <!-- Buttons -->
-                <Border Grid.Row="1" 
+                <Border Grid.Row="2" 
                 Background="#F8F9FA" 
                         BorderThickness="1"
                         BorderBrush="#E0E0E0">
@@ -258,19 +316,22 @@
                               HorizontalAlignment="Right"
                               VerticalAlignment="Center"
                               Margin="10,5">
-                        <Button Content="Compile &amp; Run"
+                        <Button x:Name="compileAndTestButton"
+                                Content="Compile &amp; Run"
                         Style="{StaticResource ActionButtonStyle}"
                         Background="#2196F3"
                                 Click="CompileAndTestButton_Click"
                                 Width="150"
                                 Height="40"
                                 Margin="0,0,10,0"/>
-                <Button Content="Submit Exam" 
+                                <Button x:Name="submitCodeButton"
+                        Content="Submit" 
                         Style="{StaticResource ActionButtonStyle}"
                         Background="#4CAF50"
                                 Click="SubmitCodeButton_Click"
                                 Width="150"
-                                Height="40"/>
+                        Height="40"
+                        ToolTip="Save current code and continue to next question"/>
         </StackPanel>
         </Border>
             </Grid>

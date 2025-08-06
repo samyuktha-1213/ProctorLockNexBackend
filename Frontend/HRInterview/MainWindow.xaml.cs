@@ -588,8 +588,7 @@ namespace HRInterview
             this.WindowState = WindowState.Maximized;
             this.PreviewKeyDown += MainWindow_PreviewKeyDown;
 
-            // Clear any existing admin password
-            adminPasswordBox.Password = "";
+
         }
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -636,6 +635,8 @@ namespace HRInterview
                 e.Handled = true;
             }
         }
+
+
 
         private void ExitButton_Click(object sender, RoutedEventArgs e)
         {
@@ -835,15 +836,6 @@ namespace HRInterview
                                 0, 0, 0, 0, 
                                 SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 
-                    // Ensure the admin section is visible and accessible
-                    var adminBorder = this.FindName("adminBorder") as Border;
-                    if (adminBorder != null)
-                    {
-                        adminBorder.Visibility = Visibility.Visible;
-                        adminBorder.IsEnabled = true;
-                        Canvas.SetZIndex(adminBorder, 1000);
-                    }
-
                     // Force a UI refresh
                     this.UpdateLayout();
 
@@ -948,7 +940,33 @@ namespace HRInterview
 
         private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            // Block common shortcuts
+            // Allow copy-paste shortcuts (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A)
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                if (e.Key == Key.C || e.Key == Key.V || e.Key == Key.X || e.Key == Key.A)
+                {
+                    // Allow these shortcuts to pass through
+                    return;
+                }
+            }
+
+            // Allow Win+V for clipboard access
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.V)
+            {
+                // Allow Win+V to pass through for clipboard access
+                e.Handled = false;
+                return;
+            }
+
+            // Allow Win+Down for minimize
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.Down)
+            {
+                // Allow Win+Down to pass through for minimize
+                e.Handled = false;
+                return;
+            }
+
+            // Block other common shortcuts
             if (
                 (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control ||
                 (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt ||
@@ -983,8 +1001,9 @@ namespace HRInterview
 
         private void Window_StateChanged(object sender, EventArgs e)
         {
-            if (this.WindowState == WindowState.Minimized)
-                this.Close(); // <-- Remove this if present
+            // Allow minimizing - don't auto-close
+            // if (this.WindowState == WindowState.Minimized)
+            //     this.Close();
         }
 
         private void UserIdTextBox_KeyDown(object sender, KeyEventArgs e)
@@ -1088,89 +1107,7 @@ namespace HRInterview
             passwordBox.Password = passwordTextBox.Text;
         }
 
-        private void ForgotPassword_Click(object sender, RoutedEventArgs e)
-        {
-            // Create a dialog window for password reset
-            var dialog = new Window
-            {
-                Title = "Reset Password",
-                Width = 400,
-                Height = 200,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Owner = this,
-                ResizeMode = ResizeMode.NoResize
-            };
 
-            var panel = new StackPanel
-            {
-                Margin = new Thickness(20)
-            };
-
-            var emailLabel = new TextBlock
-            {
-                Text = "Enter your registered email:",
-                Margin = new Thickness(0, 0, 0, 10)
-            };
-
-            var emailBox = new TextBox
-            {
-                Width = 250,
-                Height = 30,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 0, 0, 20)
-            };
-
-            var buttonPanel = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right
-            };
-
-            var submitButton = new Button
-            {
-                Content = "Submit",
-                Width = 80,
-                Height = 30,
-                Margin = new Thickness(0, 0, 10, 0),
-                Style = (Style)FindResource("ActionButton")
-            };
-
-            var cancelButton = new Button
-            {
-                Content = "Cancel",
-                Width = 80,
-                Height = 30,
-                Style = (Style)FindResource("DangerButton")
-            };
-
-            submitButton.Click += (s, args) =>
-            {
-                if (string.IsNullOrWhiteSpace(emailBox.Text))
-                {
-                    MessageBox.Show("Please enter your email address.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                    return;
-                }
-
-                // Here you would typically call your password reset service
-                MessageBox.Show("Password reset instructions have been sent to your email.", 
-                              "Password Reset", 
-                              MessageBoxButton.OK, 
-                              MessageBoxImage.Information);
-                dialog.Close();
-            };
-
-            cancelButton.Click += (s, args) => dialog.Close();
-
-            buttonPanel.Children.Add(submitButton);
-            buttonPanel.Children.Add(cancelButton);
-
-            panel.Children.Add(emailLabel);
-            panel.Children.Add(emailBox);
-            panel.Children.Add(buttonPanel);
-
-            dialog.Content = panel;
-            dialog.ShowDialog();
-        }
     }
 
     // Stub for missing ScorePage

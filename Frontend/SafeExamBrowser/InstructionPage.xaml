@@ -5,8 +5,9 @@
         WindowState="Maximized"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
-        WindowStyle="None"
-        Topmost="True">
+        WindowStyle="SingleBorderWindow"
+        Topmost="True"
+        ShowInTaskbar="True">
         
     
     <Grid Background="#F0F2F5">
@@ -44,8 +45,8 @@
                         <TextBlock Text="⚠️ Camera and Microphone Access Required" 
                                    FontSize="20" 
                                    FontWeight="Bold" 
-                                   Foreground="#E65100"
-                                   Margin="0,0,0,10"/>
+                                   Foreground="#E65100" 
+                                   Margin="0,0,0,10"/> 
                         <TextBlock TextWrapping="Wrap" Foreground="#E65100">
                             <Run Text="Before starting the exam, please ensure that:"/>
                             <LineBreak/>
@@ -384,7 +385,10 @@
                         <CheckBox x:Name="confirmationCheckbox" 
                                  Content="I confirm" 
                                  Margin="0,0,0,10"
-                                 FontSize="16"/>
+                                 FontSize="16"
+                                 Checked="confirmationCheckbox_Checked"
+                                 Unchecked="confirmationCheckbox_Unchecked"/>
+
                     </StackPanel>
                 </Border>
             </StackPanel>
@@ -424,11 +428,12 @@
                 </StackPanel>
 
                 <!-- Start Exam Button -->
-                <Button Content="Start Exam" 
+                <Button x:Name="startExamButton" Content="Start Exam" 
                         HorizontalAlignment="Right"
                         Width="150" 
                         Height="45"
                         BorderThickness="0"
+                        IsEnabled="False"
                         Click="StartExam_Click">
                     <Button.Style>
                         <Style TargetType="Button">

@@ -129,14 +129,16 @@
                                        FontWeight="Bold" 
                                        Foreground="#2E7D32"
                                        VerticalAlignment="Center"/>
-                            <TextBlock Text="Congratulations! You've qualified for the next section." 
+                            <TextBlock x:Name="passTitle"
+                                       Text="Congratulations! You've qualified for the next section." 
                                        FontSize="18" 
                                        FontWeight="Bold" 
                                        Foreground="#2E7D32"
                                        VerticalAlignment="Center"/>
                         </StackPanel>
                         
-                        <TextBlock Text="You have successfully passed the qualification criteria. Please review the instructions below." 
+                        <TextBlock x:Name="passMessage"
+                                   Text="You have successfully passed the qualification criteria. Please review the instructions below." 
                                    FontSize="14" 
                                    Foreground="#2E7D32"
                                    HorizontalAlignment="Center"
@@ -312,8 +314,8 @@
                             
                             <ProgressBar x:Name="progressBar" 
                                          Height="6" 
-                                         Maximum="180" 
-                                         Value="180"
+                                         Maximum="10" 
+                                         Value="10"
                                          Background="Transparent"
                                          Foreground="{StaticResource PrimaryColor}">
                                 <ProgressBar.Template>

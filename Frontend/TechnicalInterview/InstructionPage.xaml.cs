@@ -183,6 +183,32 @@ namespace TechnicalInterview
 
         private void InstructionPage_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            // Allow copy-paste shortcuts (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A)
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                if (e.Key == Key.C || e.Key == Key.V || e.Key == Key.X || e.Key == Key.A)
+                {
+                    // Allow these shortcuts to pass through
+                    return;
+                }
+            }
+
+            // Allow Win+V for clipboard access
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.V)
+            {
+                // Allow Win+V to pass through for clipboard access
+                e.Handled = false;
+                return;
+            }
+
+            // Allow Win+Down for minimize
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.Down)
+            {
+                // Allow Win+Down to pass through for minimize
+                e.Handled = false;
+                return;
+            }
+
             // Disable PrintScreen
             if (e.Key == Key.PrintScreen)
             {
@@ -201,7 +227,7 @@ namespace TechnicalInterview
                 e.Handled = true;
             }
 
-            // Disable Windows key combinations
+            // Disable other Windows key combinations
             if (e.Key == Key.System)
             {
                 e.Handled = true;

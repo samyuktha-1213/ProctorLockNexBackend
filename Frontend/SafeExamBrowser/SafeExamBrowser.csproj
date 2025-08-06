@@ -46,5 +46,6 @@
     <PackageReference Include="MongoDB.Driver" Version="2.24.0" />
     <PackageReference Include="supabase-csharp" Version="0.15.0" />
     <PackageReference Include="Supabase.Storage" Version="2.0.0" />
+    <PackageReference Include="System.Net.WebSockets.Client" Version="4.3.2" />
   </ItemGroup>
 </Project>

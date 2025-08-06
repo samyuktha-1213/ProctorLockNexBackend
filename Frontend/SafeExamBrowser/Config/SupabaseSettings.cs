@@ -1,4 +1,4 @@
-namespace SafeExamBrowser.Config
+﻿namespace SafeExamBrowser.Config
 {
     public class SupabaseSettings
     {

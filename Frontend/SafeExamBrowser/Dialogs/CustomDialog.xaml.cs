@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -53,16 +53,16 @@ namespace SafeExamBrowser.Dialogs
             switch (icon)
             {
                 case CustomDialogIcon.Information:
-                    IconTextBlock.Text = "ℹ️"; // Information icon
+                    IconTextBlock.Text = "â„¹ï¸"; // Information icon
                     break;
                 case CustomDialogIcon.Warning:
-                    IconTextBlock.Text = "⚠️"; // Warning icon
+                    IconTextBlock.Text = "âš ï¸"; // Warning icon
                     break;
                 case CustomDialogIcon.Error:
-                    IconTextBlock.Text = "❌"; // Error icon
+                    IconTextBlock.Text = "âŒ"; // Error icon
                     break;
                 case CustomDialogIcon.Question:
-                    IconTextBlock.Text = "❓"; // Question icon
+                    IconTextBlock.Text = "â“"; // Question icon
                     break;
                 default:
                     IconTextBlock.Text = ""; // No icon

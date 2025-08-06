@@ -123,6 +123,9 @@ namespace HRInterview
         {
             try
             {
+                Console.WriteLine("HR Interview: StartInterview_Click - Beginning interview initialization...");
+                Console.WriteLine($"HR Interview: Username parameter: {username}");
+                
                 // Check if camera is available
                 if (!cameraAccessCheckbox.IsChecked ?? false)
                 {
@@ -147,6 +150,8 @@ namespace HRInterview
                     return;
                 }
 
+                Console.WriteLine("HR Interview: All checks passed, cleaning up resources...");
+
                 // Clean up resources
                 if (videoSource != null)
                 {
@@ -165,17 +170,26 @@ namespace HRInterview
                     waveIn = null;
                 }
 
-                // Create the interview page first
-                var interviewPage = new InterviewPage(username);
+                // Get the shared authentication service
+                var authService = HRInterview.Services.AuthenticationService.SharedInstance;
+                Console.WriteLine($"HR Interview: Authentication service obtained - IsAuthenticated: {authService.IsAuthenticated()}");
+                Console.WriteLine($"HR Interview: User ID from auth service: {authService.GetUserId()}");
+                
+                // Create the interview page with authentication service
+                Console.WriteLine("HR Interview: Creating InterviewPage...");
+                var interviewPage = new InterviewPage(username, authService);
                 
                 // Show the new window
+                Console.WriteLine("HR Interview: Showing InterviewPage...");
                 interviewPage.Show();
 
                 // Close this window after showing the new one
+                Console.WriteLine("HR Interview: Closing InstructionPage...");
                 this.Close();
             }
             catch (Exception ex)
             {
+                Console.WriteLine($"HR Interview: Error starting interview: {ex.Message}");
                 MessageBox.Show($"Error starting interview: {ex.Message}\n\nPlease restart the application.", 
                               "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -183,6 +197,32 @@ namespace HRInterview
 
         private void InstructionPage_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            // Allow copy-paste shortcuts (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A)
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                if (e.Key == Key.C || e.Key == Key.V || e.Key == Key.X || e.Key == Key.A)
+                {
+                    // Allow these shortcuts to pass through
+                    return;
+                }
+            }
+
+            // Allow Win+V for clipboard access
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.V)
+            {
+                // Allow Win+V to pass through for clipboard access
+                e.Handled = false;
+                return;
+            }
+
+            // Allow Win+Down for minimize
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.Down)
+            {
+                // Allow Win+Down to pass through for minimize
+                e.Handled = false;
+                return;
+            }
+
             // Disable PrintScreen
             if (e.Key == Key.PrintScreen)
             {
@@ -201,7 +241,7 @@ namespace HRInterview
                 e.Handled = true;
             }
 
-            // Disable Windows key combinations
+            // Disable other Windows key combinations
             if (e.Key == Key.System)
             {
                 e.Handled = true;

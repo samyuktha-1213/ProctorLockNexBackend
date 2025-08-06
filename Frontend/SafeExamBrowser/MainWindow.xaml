@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:seb="clr-namespace:SafeExamBrowser"
         xmlns:local="clr-namespace:SafeExamBrowser"
-        Title="Safe Exam Browser"
+        Title="AI Proctor Lock"
         Loaded="MainWindow_Loaded"
         KeyDown="Window_KeyDown"
         Height="800" Width="1000"
@@ -11,9 +11,10 @@
         Background="#F0F2F5"
         WindowStartupLocation="CenterScreen"
         WindowState="Maximized"
-        ResizeMode="CanMinimize"
+        ResizeMode="NoResize"
+        WindowStyle="None"
         Topmost="True"
-        ShowInTaskbar="False">
+        ShowInTaskbar="True">
 
     <Window.Resources>
         <!-- Button Styles -->
@@ -136,6 +137,28 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
 
+        <!-- Modern TextBox Style -->
+        <Style x:Key="ModernTextBox" TargetType="TextBox">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Foreground" Value="#37474F"/>
+            <Setter Property="CaretBrush" Value="#2196F3"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}">
+                            <ScrollViewer x:Name="PART_ContentHost" 
+                                          Margin="{TemplateBinding Padding}"
+                                          VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Password Toggle Button Style -->
         <Style x:Key="PasswordToggleButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
@@ -163,9 +186,45 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        
+        <!-- Fade Out Animation -->
+        <Storyboard x:Key="FadeOutStoryboard">
+            <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                             To="0" Duration="0:0:0.3"/>
+        </Storyboard>
+        <!-- Fade In Animation -->
+        <Storyboard x:Key="FadeInStoryboard">
+            <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                             To="1" Duration="0:0:0.3"/>
+        </Storyboard>
     </Window.Resources>
 
     <Grid>
+        <!-- Enhanced Background -->
+        <Rectangle>
+            <Rectangle.Fill>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#F8FAFC" Offset="0"/>
+                    <GradientStop Color="#E3F2FD" Offset="0.3"/>
+                    <GradientStop Color="#BBDEFB" Offset="0.7"/>
+                    <GradientStop Color="#E1F5FE" Offset="1"/>
+                </LinearGradientBrush>
+            </Rectangle.Fill>
+        </Rectangle>
+        
+        <!-- Subtle Background Pattern -->
+        <Canvas>
+            <!-- Soft circular elements -->
+            <Ellipse Canvas.Left="50" Canvas.Top="100" Width="200" Height="200" 
+                     Fill="#E3F2FD" Opacity="0.3"/>
+            <Ellipse Canvas.Right="80" Canvas.Top="200" Width="150" Height="150" 
+                     Fill="#BBDEFB" Opacity="0.2"/>
+            <Ellipse Canvas.Left="300" Canvas.Bottom="150" Width="180" Height="180" 
+                     Fill="#E1F5FE" Opacity="0.25"/>
+            <Ellipse Canvas.Right="200" Canvas.Bottom="100" Width="120" Height="120" 
+                     Fill="#E8F5E8" Opacity="0.15"/>
+        </Canvas>
+        
         <!-- Pre-Exam Screen -->
         <Grid x:Name="preExamGrid">
             <Grid.RowDefinitions>
@@ -179,7 +238,7 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,10,0,10">
                     <Image Source="C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\V2SEB\HRInterview\Assets\ai_proctor_lock_logo.png.jpg" Width="120" Height="120" Margin="0,0,24,0"/>
                     <StackPanel Orientation="Vertical" VerticalAlignment="Center">
-                        <TextBlock Text="Safe Exam Browser" 
+                        <TextBlock Text="AI Proctor Lock" 
                                    Foreground="White" FontSize="26" FontWeight="Bold" />
                         <TextBlock Text="System Check" 
                                    Foreground="#B3E5FC" FontSize="18" Margin="0,5,0,0"/>
@@ -226,6 +285,14 @@
                             </StackPanel>
 
                             <ListBox x:Name="runningAppsList" Grid.Row="1">
+                                <ListBox.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Copy Application Name" Click="CopyAppName_Click"/>
+                                        <MenuItem Header="Copy All Applications" Click="CopyAllApps_Click"/>
+                                        <Separator/>
+                                        <MenuItem Header="Select All" Command="ApplicationCommands.SelectAll" InputGestureText="Ctrl+A"/>
+                                    </ContextMenu>
+                                </ListBox.ContextMenu>
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
                                         <Setter Property="Margin" Value="0,4"/>
@@ -300,6 +367,31 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+            
+            <!-- Enhanced Background for Exam Mode -->
+            <Rectangle Grid.RowSpan="3">
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#F8FAFC" Offset="0"/>
+                        <GradientStop Color="#E3F2FD" Offset="0.3"/>
+                        <GradientStop Color="#BBDEFB" Offset="0.7"/>
+                        <GradientStop Color="#E1F5FE" Offset="1"/>
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+            
+            <!-- Subtle Background Pattern for Exam Mode -->
+            <Canvas Grid.RowSpan="3">
+                <!-- Soft circular elements -->
+                <Ellipse Canvas.Left="50" Canvas.Top="100" Width="200" Height="200" 
+                         Fill="#E3F2FD" Opacity="0.3"/>
+                <Ellipse Canvas.Right="80" Canvas.Top="200" Width="150" Height="150" 
+                         Fill="#BBDEFB" Opacity="0.2"/>
+                <Ellipse Canvas.Left="300" Canvas.Bottom="150" Width="180" Height="180" 
+                         Fill="#E1F5FE" Opacity="0.25"/>
+                <Ellipse Canvas.Right="200" Canvas.Bottom="100" Width="120" Height="120" 
+                         Fill="#E8F5E8" Opacity="0.15"/>
+            </Canvas>
 
             <!-- Header -->
              <!-- Header Section -->
@@ -307,7 +399,7 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,10,0,10">
                     <Image Source="C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\V2SEB\HRInterview\Assets\ai_proctor_lock_logo.png.jpg" Width="120" Height="120" Margin="0,0,24,0"/>
                     <StackPanel Orientation="Vertical" VerticalAlignment="Center">
-                        <TextBlock Text="Safe Exam Browser" 
+                        <TextBlock Text="AI Proctor Lock" 
                                    Foreground="White" FontSize="26" FontWeight="Bold" />
                        
                     </StackPanel>
@@ -315,7 +407,7 @@
             </Border>
 
             <!-- Main Content -->
-            <Grid Grid.Row="1" Margin="30,10">
+            <Grid Grid.Row="1" Margin="30,10,30,20">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
@@ -342,100 +434,233 @@
 
                 <!-- Exam Mode Login and Camera -->
                 <StackPanel Grid.Row="1" Margin="0,10" HorizontalAlignment="Center">
-                    <!-- Login Card -->
+                    <!-- Enhanced Login Card -->
                     <Border Style="{StaticResource CardStyle}" 
-                            MaxWidth="350" 
-                            MinHeight="350"
-                            Padding="30,30"
+                            Width="390"
+                            MinHeight="240"
+                            Padding="18,10"
                             Margin="0,0,0,20">
                         <StackPanel>
-                            <StackPanel Orientation="Horizontal" 
-                                        HorizontalAlignment="Center" 
-                                        Margin="0,0,0,20">
-                                <TextBlock Text="&#xE77B;" Style="{StaticResource IconStyle}"/>
-                                <TextBlock Text="User Login" Style="{StaticResource HeaderText}"/>
+                            <!-- Enhanced Header with Logo -->
+                            <StackPanel HorizontalAlignment="Center" 
+                                        Margin="0,0,0,6">
+                                <Border Width="40" Height="40" 
+                                        Background="#E3F2FD" 
+                                        CornerRadius="20" 
+                                        Margin="0,0,0,3">
+                                    <TextBlock Text="&#xE77B;" 
+                                               FontFamily="Segoe MDL2 Assets"
+                                               FontSize="20"
+                                               Foreground="#1976D2"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="Welcome!" 
+                                           FontSize="16" 
+                                           FontWeight="Bold" 
+                                           Foreground="#1A237E"
+                                           HorizontalAlignment="Center"
+                                           Margin="0,0,0,1"/>
+                                <TextBlock Text="Sign in to begin your exam session" 
+                                           FontSize="10" 
+                                           Foreground="#546E7A"
+                                           HorizontalAlignment="Center"
+                                           TextAlignment="Center"/>
                             </StackPanel>
 
-                            <TextBlock Text="Registered email ID" 
-                                       Margin="0,0,0,5"
-                                       FontSize="14"/>
-                            <TextBox x:Name="userIdTextBox" 
-                                     Width="250" 
-                                     Height="35"
-                                     Margin="0,0,0,20"
-                                     FontSize="14"
-                                     Padding="5"
-                                     KeyDown="UserIdTextBox_KeyDown"/>
-
-                            <TextBlock Text="Password"
-                                       Margin="0,0,0,5"
-                                       FontSize="14"/>
-                            <Grid Width="250" Height="35" Margin="0,0,0,30">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" 
-                                        Background="White" 
+                            <!-- Email Input Field -->
+                            <StackPanel Margin="0,0,0,6">
+                                <TextBlock Text="Email Address" 
+                                           Margin="0,0,0,6"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           Foreground="#37474F"/>
+                                <Border Background="White" 
                                         BorderBrush="#E0E0E0" 
                                         BorderThickness="1" 
-                                        CornerRadius="4">
+                                        CornerRadius="8"
+                                        Padding="12,10">
                                     <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        
+                                        <TextBlock Grid.Column="0" 
+                                                   Text="&#xE779;" 
+                                                   FontFamily="Segoe MDL2 Assets"
+                                                   FontSize="16"
+                                                   Foreground="#9E9E9E"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,10,0"/>
+                                        
+                                        <TextBox x:Name="userIdTextBox" 
+                                                 Grid.Column="1"
+                                                 FontSize="14"
+                                                 BorderThickness="0"
+                                                 Background="Transparent"
+                                                 VerticalAlignment="Center"
+                                                 KeyDown="UserIdTextBox_KeyDown"
+                                                 Style="{StaticResource ModernTextBox}">
+                                            <TextBox.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Cut" Command="ApplicationCommands.Cut" InputGestureText="Ctrl+X"/>
+                                                    <MenuItem Header="Copy" Command="ApplicationCommands.Copy" InputGestureText="Ctrl+C"/>
+                                                    <MenuItem Header="Paste" Command="ApplicationCommands.Paste" InputGestureText="Ctrl+V"/>
+                                                    <Separator/>
+                                                    <MenuItem Header="Select All" Command="ApplicationCommands.SelectAll" InputGestureText="Ctrl+A"/>
+                                                </ContextMenu>
+                                            </TextBox.ContextMenu>
+                                        </TextBox>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Password Input Field -->
+                            <StackPanel Margin="0,0,0,6">
+                                <TextBlock Text="Password" 
+                                           Margin="0,0,0,6"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           Foreground="#37474F"/>
+                                <Border Background="White" 
+                                        BorderBrush="#E0E0E0" 
+                                        BorderThickness="1" 
+                                        CornerRadius="8"
+                                        Padding="12,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="30"/>
+                                        </Grid.ColumnDefinitions>
+                                        
+                                        <TextBlock Grid.Column="0" 
+                                                   Text="&#xE72E;" 
+                                                   FontFamily="Segoe MDL2 Assets"
+                                                   FontSize="16"
+                                                   Foreground="#9E9E9E"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,10,0"/>
+                                        
                                         <PasswordBox x:Name="passwordBox" 
+                                                    Grid.Column="1"
                                                     FontSize="14"
-                                                    Padding="5,5,40,5"
-                                                    BorderThickness="0"/>
+                                                    BorderThickness="0"
+                                                    Background="Transparent"
+                                                    VerticalAlignment="Center"
+                                                    Margin="0,0,5,0">
+                                            <PasswordBox.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Copy" Command="ApplicationCommands.Copy" InputGestureText="Ctrl+C"/>
+                                                    <MenuItem Header="Paste" Command="ApplicationCommands.Paste" InputGestureText="Ctrl+V"/>
+                                                    <Separator/>
+                                                    <MenuItem Header="Select All" Command="ApplicationCommands.SelectAll" InputGestureText="Ctrl+A"/>
+                                                </ContextMenu>
+                                            </PasswordBox.ContextMenu>
+                                        </PasswordBox>
+                                        
                                         <TextBox x:Name="passwordTextBox"
-                                                FontSize="14"
-                                                Padding="5,5,40,5"
-                                                BorderThickness="0"
-                                                Visibility="Collapsed"
-                                                TextChanged="PasswordTextBox_TextChanged"/>
-                                        <Button x:Name="togglePasswordButton"
                                                 Grid.Column="1"
-                                                Width="35"
-                                                Height="35"
-                                                HorizontalAlignment="Right"
+                                                FontSize="14"
+                                                BorderThickness="0"
+                                                Background="Transparent"
+                                                VerticalAlignment="Center"
+                                                Visibility="Collapsed"
+                                                TextChanged="PasswordTextBox_TextChanged"
+                                                Margin="0,0,5,0">
+                                            <TextBox.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Cut" Command="ApplicationCommands.Cut" InputGestureText="Ctrl+X"/>
+                                                    <MenuItem Header="Copy" Command="ApplicationCommands.Copy" InputGestureText="Ctrl+C"/>
+                                                    <MenuItem Header="Paste" Command="ApplicationCommands.Paste" InputGestureText="Ctrl+V"/>
+                                                    <Separator/>
+                                                    <MenuItem Header="Select All" Command="ApplicationCommands.SelectAll" InputGestureText="Ctrl+A"/>
+                                                </ContextMenu>
+                                            </TextBox.ContextMenu>
+                                        </TextBox>
+                                        
+                                        <Button x:Name="togglePasswordButton"
+                                                Grid.Column="2"
+                                                Width="30"
+                                                Height="30"
                                                 Click="TogglePasswordButton_Click"
-                                                Style="{StaticResource PasswordToggleButtonStyle}"
-                                                ToolTip="Show password">
+                                                Background="Transparent"
+                                                BorderThickness="0">
                                             <TextBlock Text="&#xE7B3;"
                                                        FontFamily="Segoe MDL2 Assets"
-                                                       FontSize="16"
-                                                       Foreground="#666666"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center"/>
+                                                       FontSize="14"
+                                                       Foreground="#9E9E9E"/>
                                         </Button>
                                     </Grid>
                                 </Border>
-                            </Grid>
+                            </StackPanel>
 
-                            <Button Content="Login"
+                            <!-- Enhanced Login Button -->
+                            <Button x:Name="loginButton"
+                                    Content="Sign In"
                                     Style="{StaticResource ActionButton}"
-                                    Width="250"
-                                    Height="45"
-                                    FontSize="14"
-                                    Click="LoginButton_Click"/>
+                                    Height="34"
+                                    FontSize="12"
+                                    FontWeight="SemiBold"
+                                    Click="LoginButton_Click"
+                                    Margin="0,0,0,6">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border Background="{TemplateBinding Background}"
+                                                BorderBrush="{TemplateBinding BorderBrush}"
+                                                BorderThickness="{TemplateBinding BorderThickness}"
+                                                CornerRadius="8">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
 
-                            <TextBlock HorizontalAlignment="Center"
-                                     Margin="0,15,0,0">
-                                <Hyperlink x:Name="forgotPasswordLink"
-                                         Click="ForgotPassword_Click">
-                                    <Hyperlink.TextDecorations>
-                                        <TextDecorationCollection/>
-                                    </Hyperlink.TextDecorations>
-                                    <TextBlock Text="Forgot Password?"
-                                             Foreground="#1976D2"
-                                             FontSize="14"/>
-                                </Hyperlink>
-                            </TextBlock>
+                            <!-- Enhanced Error Message -->
+                            <Border x:Name="errorMessageBorder"
+                                    Background="#FFEBEE" 
+                                    BorderBrush="#FFCDD2" 
+                                    BorderThickness="1" 
+                                    CornerRadius="6"
+                                    Padding="8,6"
+                                    Margin="0,0,0,4"
+                                    Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE783;" 
+                                               FontFamily="Segoe MDL2 Assets"
+                                               FontSize="16"
+                                               Foreground="#D32F2F"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,8,0"/>
+                                    <TextBlock x:Name="errorMessage"
+                                               Foreground="#D32F2F"
+                                               TextWrapping="Wrap"
+                                               FontSize="14"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
 
-                            <TextBlock x:Name="errorMessage"
-                                       Foreground="Red"
-                                       TextWrapping="Wrap"
-                                       Margin="0,20,0,0"
-                                       FontSize="14"
-                                       Visibility="Collapsed"/>
+                            <!-- Security Notice -->
+                            <Border Background="#E8F5E8" 
+                                    BorderBrush="#C8E6C9" 
+                                    BorderThickness="1" 
+                                    CornerRadius="6"
+                                    Padding="4,2"
+                                    Margin="0,1,0,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE72E;" 
+                                               FontFamily="Segoe MDL2 Assets"
+                                               FontSize="16"
+                                               Foreground="#388E3C"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,8,0"/>
+                                    <TextBlock Text="Your session is secure and encrypted" 
+                                               Foreground="#2E7D32"
+                                               FontSize="10"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
 
@@ -474,7 +699,16 @@
                                 KeyDown="AdminPasswordBox_KeyDown"
                                 ToolTip="Enter admin password to exit"
                                 Visibility="Visible"
-                                IsEnabled="True"/>
+                                IsEnabled="True">
+                        <PasswordBox.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="Copy" Command="ApplicationCommands.Copy" InputGestureText="Ctrl+C"/>
+                                <MenuItem Header="Paste" Command="ApplicationCommands.Paste" InputGestureText="Ctrl+V"/>
+                                <Separator/>
+                                <MenuItem Header="Select All" Command="ApplicationCommands.SelectAll" InputGestureText="Ctrl+A"/>
+                            </ContextMenu>
+                        </PasswordBox.ContextMenu>
+                    </PasswordBox>
                     <Button Content="Exit Exam" 
                             Style="{StaticResource DangerButton}"
                             Width="100" 

@@ -1,4 +1,5 @@
-﻿using System;
+﻿
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -17,6 +18,9 @@ using System.Threading.Tasks;
 using System.Windows.Controls.Primitives;
 using SafeExamBrowser.Services;
 using System.Windows.Media.Animation;
+using System.Windows.Data;
+using SafeExamBrowser.Models;
+using System.Net.Http;
 
 namespace SafeExamBrowser
 {
@@ -32,11 +36,13 @@ namespace SafeExamBrowser
             "System", "smss", "csrss", "wininit", "services", "lsass", "svchost",
             "winlogon", "fontdrvhost", "dwm", "TextInputHost", "explorer", "SearchHost",
             "ShellExperienceHost", "ApplicationFrameHost", "RuntimeBroker",
-            "sihost", "taskhostw", "conhost", "dllhost", "ctfmon","msvsmon", "visual Studio",      
+            "sihost", "taskhostw", "conhost", "dllhost", "ctfmon","msvsmon", "visual Studio",
             // .NET and Visual Studio related (for development)
             "devenv", "vshost", "MSBuild", "ServiceHub", "PerfWatson2","Cursor", "dotnet","Code",
             // Database tools
-            "MongoDBCompass"
+            "MongoDBCompass",
+            // Technical Interview application
+            "SafeExamBrowser","TechnicalInterview", "TechnicalInterview111"
             
             // Our own process - will be filled in at runtime
             // "SafeExamBrowser" or actual executable name
@@ -108,6 +114,7 @@ namespace SafeExamBrowser
         private static LowLevelKeyboardProc _proc = HookCallback;
 
         private AuthenticationService _authService;
+        private CameraCaptureWindow _currentCameraWindow;
 
         public MainWindow()
         {
@@ -210,6 +217,11 @@ namespace SafeExamBrowser
                 // When in exam mode, automatically close unauthorized processes
                 CloseUnauthorizedProcesses(true);
                 KillTaskManager();
+            }
+            else
+            {
+                // When in system check mode, automatically update the list
+                DetectRunningApps();
             }
         }
 
@@ -559,37 +571,30 @@ namespace SafeExamBrowser
 
         private void StartExam_Click(object sender, RoutedEventArgs e)
         {
+            // examModeActive is still needed for logic
+            examModeActive = true;
+
             // Close all unauthorized processes
             CloseUnauthorizedProcesses();
 
-            // Switch to exam mode
-            examModeActive = true;
-            preExamGrid.Visibility = Visibility.Collapsed;
-            examGrid.Visibility = Visibility.Visible;
+            // Smooth fade out of preExamGrid, then show examGrid
+            var fadeOut = (Storyboard)FindResource("FadeOutStoryboard");
+            fadeOut.Completed += (s, args) =>
+            {
+                preExamGrid.Visibility = Visibility.Collapsed;
+                examGrid.Opacity = 1;
+                examGrid.Visibility = Visibility.Visible;
 
-            // Start the background checking timer
-            appCheckTimer.Start();
-
-            // Hook keyboard to prevent Alt+Tab and other shortcuts
-            HookKeyboard();
-
-            // Make window topmost
-            this.Topmost = true;
-
-            // Show status message
-            statusMessage.Visibility = Visibility.Visible;
-            statusText.Text = "Exam mode activated. All unauthorized applications have been closed.";
-            statusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4CAF50")); // Material Design Green
-
-            // Make window non-resizable and non-movable
-            this.ResizeMode = ResizeMode.NoResize;
-            this.WindowStyle = WindowStyle.None;
-            this.Topmost = true;
-            this.WindowState = WindowState.Maximized;
-            this.PreviewKeyDown += MainWindow_PreviewKeyDown;
-
-            // Clear any existing admin password
-            adminPasswordBox.Password = "";
+                // Start the background checking timer
+                appCheckTimer.Start();
+                HookKeyboard();
+                statusMessage.Visibility = Visibility.Visible;
+                statusText.Text = "Exam mode activated. All unauthorized applications have been closed.";
+                statusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4CAF50"));
+                adminPasswordBox.Password = "";
+            };
+            Storyboard.SetTarget(fadeOut, preExamGrid);
+            fadeOut.Begin();
         }
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -603,6 +608,9 @@ namespace SafeExamBrowser
 
             // Initial detection of running apps
             DetectRunningApps();
+            
+            // Start the background checking timer for system check mode
+            appCheckTimer.Start();
         }
 
         private void Window_KeyDown(object sender, KeyEventArgs e)
@@ -637,16 +645,81 @@ namespace SafeExamBrowser
             }
         }
 
-        private void ExitButton_Click(object sender, RoutedEventArgs e)
+        private async void ExitButton_Click(object sender, RoutedEventArgs e)
         {
-            if (adminPasswordBox.Password == "admin123")
+            bool isValid = await _authService.ValidateAdminAsync(adminPasswordBox.Password);
+            if (isValid)
+            {
+                // Show options for shutdown
+                var result = MessageBox.Show(
+                    "Choose shutdown option:\n\n" +
+                    "• Click 'Yes' for normal shutdown (recommended)\n" +
+                    "• Click 'No' for emergency shutdown (force close all processes)\n" +
+                    "• Click 'Cancel' to abort",
+                    "Shutdown Options",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question);
+
+                if (result == MessageBoxResult.Yes)
             {
                 ExitExamMode();
+                }
+                else if (result == MessageBoxResult.No)
+                {
+                    EmergencyShutdown();
+                }
+                // Cancel does nothing
             }
             else
             {
                 MessageBox.Show("Invalid admin password!", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
                 adminPasswordBox.Password = "";
+            }
+        }
+
+        private void EmergencyShutdown()
+        {
+            try
+            {
+                MessageBox.Show("Emergency shutdown initiated. All processes will be force-closed.", 
+                              "Emergency Shutdown", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+                // Force close all TechnicalInterview processes immediately
+                CloseTechnicalInterviewProcesses();
+
+                // Force close any remaining exam-related processes
+                var processesToKill = new[] { "TechnicalInterview", "TechnicalInterview111", "SafeExamBrowser" };
+                foreach (var processName in processesToKill)
+                {
+                    try
+                    {
+                        var processes = Process.GetProcessesByName(processName);
+                        foreach (var process in processes)
+                        {
+                            try
+                            {
+                                Console.WriteLine($"Emergency killing process: {processName} (PID: {process.Id})");
+                                process.Kill();
+                            }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine($"Error killing {processName}: {ex.Message}");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Error finding {processName} processes: {ex.Message}");
+                    }
+                }
+
+                // Exit immediately
+                Environment.Exit(0);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error during emergency shutdown: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                Environment.Exit(1);
             }
         }
 
@@ -658,10 +731,13 @@ namespace SafeExamBrowser
             }
         }
 
-        private void ExitExamMode()
+        private async void ExitExamMode()
         {
             try
             {
+                // Logout from the backend API
+                await _authService.LogoutAsync();
+                
                 // Stop the periodic checking
                 appCheckTimer.Stop();
 
@@ -671,6 +747,9 @@ namespace SafeExamBrowser
                     UnhookWindowsHookEx(_hookID);
                     _hookID = IntPtr.Zero;
                 }
+
+                // Close TechnicalInterview processes before shutting down
+                CloseTechnicalInterviewProcesses();
 
                 // Set shutdown mode to prevent window closing events
                 Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -687,6 +766,48 @@ namespace SafeExamBrowser
             catch (Exception ex)
             {
                 MessageBox.Show($"Error exiting exam mode: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void CloseTechnicalInterviewProcesses()
+        {
+            try
+            {
+                // Find and close all TechnicalInterview processes
+                var technicalInterviewProcesses = Process.GetProcessesByName("TechnicalInterview");
+                foreach (var process in technicalInterviewProcesses)
+                {
+                    try
+                    {
+                        Console.WriteLine($"Closing TechnicalInterview process: {process.Id}");
+                        process.Kill();
+                        process.WaitForExit(5000); // Wait up to 5 seconds
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Error closing TechnicalInterview process {process.Id}: {ex.Message}");
+                    }
+                }
+
+                // Also check for any remaining TechnicalInterview111 processes
+                var technicalInterview111Processes = Process.GetProcessesByName("TechnicalInterview111");
+                foreach (var process in technicalInterview111Processes)
+                {
+                    try
+                    {
+                        Console.WriteLine($"Closing TechnicalInterview111 process: {process.Id}");
+                        process.Kill();
+                        process.WaitForExit(5000); // Wait up to 5 seconds
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Error closing TechnicalInterview111 process {process.Id}: {ex.Message}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error in CloseTechnicalInterviewProcesses: {ex.Message}");
             }
         }
 
@@ -751,6 +872,59 @@ namespace SafeExamBrowser
                     return CallNextHookEx(_hookID, nCode, wParam, lParam);
                 }
 
+                // Emergency shutdown: Ctrl+Shift+E
+                if (isCtrlDown && isShiftDown && vkCode == 0x45) // 'E' key
+                {
+                    // Dispatch to UI thread for emergency shutdown
+                    Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        var result = MessageBox.Show(
+                            "Emergency shutdown requested!\n\nThis will force-close all exam processes.\n\nContinue?",
+                            "Emergency Shutdown",
+                            MessageBoxButton.YesNo,
+                            MessageBoxImage.Warning);
+                        
+                        if (result == MessageBoxResult.Yes)
+                        {
+                            // Force close all TechnicalInterview processes immediately
+                            try
+                            {
+                                var processesToKill = new[] { "TechnicalInterview", "TechnicalInterview111", "SafeExamBrowser" };
+                                foreach (var processName in processesToKill)
+                                {
+                                    try
+                                    {
+                                        var processes = Process.GetProcessesByName(processName);
+                                        foreach (var process in processes)
+                                        {
+                                            try
+                                            {
+                                                Console.WriteLine($"Emergency killing process: {processName} (PID: {process.Id})");
+                                                process.Kill();
+                                            }
+                                            catch (Exception ex)
+                                            {
+                                                Console.WriteLine($"Error killing {processName}: {ex.Message}");
+                                            }
+                                        }
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Console.WriteLine($"Error finding {processName} processes: {ex.Message}");
+                                    }
+                                }
+                                Environment.Exit(0);
+                            }
+                            catch (Exception ex)
+                            {
+                                MessageBox.Show($"Error during emergency shutdown: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                                Environment.Exit(1);
+                            }
+                        }
+                    }));
+                    return (IntPtr)1; // Block the key combination
+                }
+
                 // Block Alt+Tab, Alt+Esc, Windows key, Print Screen, etc.
                 if ((isAltDown && (vkCode == VK_TAB || vkCode == VK_ESCAPE)) || // Alt+Tab, Alt+Esc
                     vkCode == VK_LWIN || vkCode == VK_RWIN ||                    // Windows keys
@@ -782,6 +956,16 @@ namespace SafeExamBrowser
 
         private async void LoginButton_Click(object sender, RoutedEventArgs e)
         {
+            // Disable the button to prevent multiple clicks
+            // Get the login button and provide immediate visual feedback
+            var loginButton = sender as Button;
+            if (loginButton != null)
+            {
+                loginButton.IsEnabled = false;
+                loginButton.Content = "Signing In...";
+                loginButton.Opacity = 0.7;
+            }
+
             string email = userIdTextBox.Text;
             string password = passwordBox.Password;
 
@@ -794,71 +978,350 @@ namespace SafeExamBrowser
 
             try
             {
-                bool isValid = await _authService.ValidateUserAsync(email, password);
+                Console.WriteLine($"🔍 Attempting login for email: {email}");
+                // Use the updated authentication service with detailed error messages
+                var (isValid, authErrorMessage) = await _authService.ValidateUserWithErrorAsync(email, password);
+                Console.WriteLine($"🔍 Login result - Valid: {isValid}, Error: '{authErrorMessage}'");
                 if (isValid)
                 {
                     errorMessage.Visibility = Visibility.Collapsed;
 
-                    // Set up exam mode first
-                    examModeActive = true;
+                    // Set credentials for all services after login
+                    var userId = _authService.GetCurrentUserId();
+                    var token = _authService.GetCurrentToken();
                     
-                    // Hook keyboard to prevent Alt+Tab and other shortcuts
-                    HookKeyboard();
-
-                    // Make window topmost
-                    this.Topmost = true;
-
-                    // Show status message
-                    statusMessage.Visibility = Visibility.Visible;
-                    statusText.Text = "Exam mode activated. All unauthorized applications have been closed.";
-                    statusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4CAF50")); // Material Design Green
-
-                    // Make window non-resizable and non-movable
-                    this.ResizeMode = ResizeMode.NoResize;
-                    this.WindowStyle = WindowStyle.None;
-                    this.Topmost = true;
-                    this.WindowState = WindowState.Maximized;
-                    this.PreviewKeyDown += MainWindow_PreviewKeyDown;
-
-                    // Start the background checking timer
-                    appCheckTimer.Start();
-
-                    // Ensure admin exit controls are visible and enabled
-                    adminText.Visibility = Visibility.Visible;
-                    adminPasswordBox.Visibility = Visibility.Visible;
-                    adminPasswordBox.IsEnabled = true;
-                    adminPasswordBox.Password = ""; // Clear any existing password
-
-                    // Force the window to stay on top and update its state
-                    SetWindowPos(new WindowInteropHelper(this).Handle, 
-                                (IntPtr)HWND_TOPMOST, 
-                                0, 0, 0, 0, 
-                                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-
-                    // Ensure the admin section is visible and accessible
-                    var adminBorder = this.FindName("adminBorder") as Border;
-                    if (adminBorder != null)
+                    // Check if user should be redirected to technical interview (Round 2)
+                    try
                     {
-                        adminBorder.Visibility = Visibility.Visible;
-                        adminBorder.IsEnabled = true;
-                        Canvas.SetZIndex(adminBorder, 1000);
+                        bool shouldRedirectToTechnicalInterview = await _authService.ShouldRedirectToTechnicalInterviewAsync();
+                        
+                        if (shouldRedirectToTechnicalInterview)
+                        {
+                            Console.WriteLine("User has cleared Round 1. Redirecting to Technical Interview (Round 2)...");
+                            
+                            // Show message to user
+                            MessageBox.Show(
+                                "You have successfully cleared Round 1! Redirecting to Technical Interview (Round 2). The interview will start automatically.",
+                                "Round 1 Completed",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Information
+                            );
+                            
+                            // Launch TechnicalInterview111 and make it visible
+                            try
+                            {
+                                string directPath = @"C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\TechnicalInterview111\bin\Debug\net8.0-windows\TechnicalInterview.exe";
+                                
+                                if (File.Exists(directPath))
+                                {
+                                                        Console.WriteLine($"Launching TechnicalInterview111: {directPath}");
+                    
+                    var startInfo = new ProcessStartInfo
+                    {
+                        FileName = directPath,
+                        UseShellExecute = true,
+                        Arguments = "--from-safebrowser",
+                        WindowStyle = ProcessWindowStyle.Normal
+                    };
+                    
+                    Console.WriteLine($"Process start info: FileName={startInfo.FileName}, Arguments={startInfo.Arguments}, UseShellExecute={startInfo.UseShellExecute}");
+                    var process = Process.Start(startInfo);
+                                    
+                                    if (process != null)
+                                    {
+                                        Console.WriteLine($"TechnicalInterview111 launched with ID: {process.Id}");
+                                        
+                                        // Wait for the application to start and become visible
+                                        await Task.Delay(5000);
+                                        
+                                        // Check if the process is still running
+                                        if (!process.HasExited)
+                                        {
+                                            Console.WriteLine("TechnicalInterview111 is running. Making it visible...");
+                                            
+                                            // Try to bring the window to front and make it visible
+                                            try
+                                            {
+                                                var processes = Process.GetProcessesByName("TechnicalInterview");
+                                                foreach (var proc in processes)
+                                                {
+                                                    if (proc.Id == process.Id)
+                                                    {
+                                                        // Make sure the window is visible and bring it to front
+                                                        if (proc.MainWindowHandle != IntPtr.Zero)
+                                                        {
+                                                            SetForegroundWindow(proc.MainWindowHandle);
+                                                            Console.WriteLine($"Brought TechnicalInterview window to front: {proc.MainWindowHandle}");
+                                                        }
+                                                        else
+                                                        {
+                                                            Console.WriteLine("TechnicalInterview window handle is zero - window may not be visible yet");
+                                                        }
+                                        break;
+                                    }
+                                                }
+                                            }
+                                            catch (Exception ex)
+                                            {
+                                                Console.WriteLine($"Error bringing window to front: {ex.Message}");
+                                            }
+                                            
+                                            // Don't show any message - just let TechnicalInterview111 take over
+                                            // The TechnicalInterview111 should automatically start the interview
+                                            
+                                            // Force the TechnicalInterview111 window to be visible
+                                            try
+                                            {
+                                                var processes = Process.GetProcessesByName("TechnicalInterview");
+                                                foreach (var proc in processes)
+                                                {
+                                                    if (proc.Id == process.Id)
+                                                    {
+                                                        // Force the window to be visible
+                                                        SetWindowPos(proc.MainWindowHandle, 
+                                                                   (IntPtr)HWND_TOPMOST, 
+                                                                   0, 0, 0, 0, 
+                                                                   SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                                                        Console.WriteLine("Forced TechnicalInterview window to be visible");
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            catch (Exception ex)
+                                            {
+                                                Console.WriteLine($"Error forcing window visibility: {ex.Message}");
+                                            }
+                                            
+                                            return;
+                                        }
+                                        else
+                                        {
+                                            Console.WriteLine("TechnicalInterview111 process exited unexpectedly");
+                                            MessageBox.Show(
+                                                "TechnicalInterview111 process exited unexpectedly. Please try again.",
+                                                "Process Exited",
+                                                MessageBoxButton.OK,
+                                                MessageBoxImage.Warning
+                                            );
+                                        }
+                                    }
+                                    else
+                                    {
+                                        Console.WriteLine("Failed to launch TechnicalInterview111");
+                                        MessageBox.Show(
+                                            "Failed to launch TechnicalInterview111. Please try again.",
+                                            "Launch Failed",
+                                            MessageBoxButton.OK,
+                                            MessageBoxImage.Error
+                                        );
+                                    }
+                                }
+                                else
+                                {
+                                    Console.WriteLine($"TechnicalInterview111 not found at: {directPath}");
+                                    MessageBox.Show(
+                                        "TechnicalInterview111 application not found. Please contact administrator.",
+                                        "Application Not Found",
+                                        MessageBoxButton.OK,
+                                        MessageBoxImage.Warning
+                                    );
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine($"Error launching TechnicalInterview111: {ex.Message}");
+                                MessageBox.Show(
+                                    $"Error launching TechnicalInterview111: {ex.Message}",
+                                    "Launch Error",
+                                    MessageBoxButton.OK,
+                                    MessageBoxImage.Error
+                                );
+                            }
+                            
+                            // Launch TechnicalInterview111 application
+                            try
+                            {
+                                // Use the direct path that we know exists
+                                string technicalInterviewPath = @"C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\TechnicalInterview111\bin\Debug\net8.0-windows\TechnicalInterview.exe";
+                                
+                                if (!File.Exists(technicalInterviewPath))
+                                {
+                                    Console.WriteLine($"TechnicalInterview.exe not found at: {technicalInterviewPath}");
+                                    MessageBox.Show("Technical Interview application not found. Please contact administrator.", "Application Not Found", MessageBoxButton.OK, MessageBoxImage.Warning);
+                                    return;
+                                }
+                                
+                                Console.WriteLine($"Found TechnicalInterview.exe at: {technicalInterviewPath}");
+                                
+                                // Launch Technical Interview
+                                    Console.WriteLine($"Launching Technical Interview from: {technicalInterviewPath}");
+                                    
+                                try
+                                {
+                                    var startInfo = new ProcessStartInfo
+                                    {
+                                        FileName = technicalInterviewPath,
+                                        UseShellExecute = true,
+                                        Arguments = "--from-safebrowser"
+                                        // This argument indicates the user has cleared Round 1 and should start interview automatically
+                                    };
+                                    
+                                    var process = Process.Start(startInfo);
+                                    
+                                    if (process != null)
+                                    {
+                                        Console.WriteLine($"Technical Interview process started successfully with ID: {process.Id}");
+                                        
+                                        // Wait a moment to ensure the process starts properly
+                                        await Task.Delay(3000);
+                                        
+                                        // Check if the process is still running
+                                        if (!process.HasExited)
+                                        {
+                                            Console.WriteLine("Technical Interview process is running successfully.");
+                                            
+                                            // Try to bring the TechnicalInterview111 window to front
+                                            try
+                                            {
+                                                // Find the TechnicalInterview111 window and bring it to front
+                                                var processes = Process.GetProcessesByName("TechnicalInterview");
+                                                if (processes.Length > 0)
+                                                {
+                                                    foreach (var proc in processes)
+                                                    {
+                                                        if (proc.Id == process.Id)
+                                                        {
+                                                            // Bring the window to front
+                                                            SetForegroundWindow(proc.MainWindowHandle);
+                                                            Console.WriteLine($"Brought TechnicalInterview window to front: {proc.MainWindowHandle}");
+                                                            break;
+                                                        }
+                                                    }
+                                }
+                                else
+                                {
+                                                    Console.WriteLine("No TechnicalInterview processes found");
+                                                }
+                                            }
+                                            catch (Exception ex)
+                                            {
+                                                Console.WriteLine($"Error bringing window to front: {ex.Message}");
+                                            }
+                                            
+                                            // Wait a bit more to ensure the interview starts
+                                            await Task.Delay(2000);
+                                            
+                                            // Check if the process is still running
+                                            if (!process.HasExited)
+                                            {
+                                                Console.WriteLine("Technical Interview is running and should be visible now.");
+                                                // Don't show message - just let TechnicalInterview111 take over
+                                                // The TechnicalInterview111 should automatically start the interview
+                                                return;
+                                            }
+                                            else
+                                            {
+                                                Console.WriteLine("Technical Interview process exited unexpectedly.");
+                                    MessageBox.Show(
+                                                    "Technical Interview application started but closed unexpectedly. Please try again.",
+                                                    "Process Exited",
+                                        MessageBoxButton.OK,
+                                        MessageBoxImage.Warning
+                                                );
+                                                return;
+                                            }
+                                        }
+                                        else
+                                        {
+                                            Console.WriteLine("Technical Interview process exited unexpectedly.");
+                                            MessageBox.Show(
+                                                "Technical Interview application started but closed unexpectedly. Please try again or contact administrator.",
+                                                "Process Exited",
+                                                MessageBoxButton.OK,
+                                                MessageBoxImage.Warning
+                                            );
+                                            // Don't close SafeExamBrowser if TechnicalInterview111 fails
+                                            return;
+                                        }
+                                    }
+                                    else
+                                    {
+                                        Console.WriteLine("Failed to start Technical Interview process");
+                                        MessageBox.Show(
+                                            "Failed to start Technical Interview application. Please contact administrator.",
+                                            "Launch Failed",
+                                            MessageBoxButton.OK,
+                                            MessageBoxImage.Error
+                                        );
+                                    }
+                                }
+                                catch (Exception processEx)
+                                {
+                                    Console.WriteLine($"Error starting Technical Interview process: {processEx.Message}");
+                                    Console.WriteLine($"Stack trace: {processEx.StackTrace}");
+                                    MessageBox.Show(
+                                        $"Error starting Technical Interview: {processEx.Message}",
+                                        "Process Start Error",
+                                        MessageBoxButton.OK,
+                                        MessageBoxImage.Error
+                                    );
+                                }
+                            }
+                            catch (Exception launchEx)
+                            {
+                                Console.WriteLine($"Error launching Technical Interview: {launchEx.Message}");
+                                Console.WriteLine($"Stack trace: {launchEx.StackTrace}");
+                                MessageBox.Show(
+                                    $"Error launching Technical Interview: {launchEx.Message}",
+                                    "Launch Error",
+                                    MessageBoxButton.OK,
+                                    MessageBoxImage.Error
+                                );
+                            }
+                        }
+                        else
+                        {
+                            Console.WriteLine("User has not cleared Round 1. Proceeding with Round 1 exams.");
+                            
+                            // Check user's exam status for Round 1
+                            var examStatus = await _authService.GetUserExamStatusAsync();
+                            Console.WriteLine($"Login: User exam status - Started: {examStatus.exam_started}, Current Section: {examStatus.current_section}");
+                            
+                            // Pass AuthenticationService to ExamPage
+                            ExamPage.SetAuthenticationService(_authService);
+
+                            // Set up exam mode first
+                            examModeActive = true;
+                        }
                     }
-
-                    // Force a UI refresh
-                    this.UpdateLayout();
-
-                    // Ensure the window is activated and focused
-                    this.Activate();
-                    this.Focus();
-                    SetForegroundWindow(new WindowInteropHelper(this).Handle);
-
-                    // Show the camera window as a non-modal window
+                    catch (Exception statusEx)
+                    {
+                        Console.WriteLine($"Warning: Could not check user status: {statusEx.Message}");
+                        // Continue with default behavior if status check fails
+                        ExamPage.SetAuthenticationService(_authService);
+                        examModeActive = true;
+                    }
+                    
+                    // Show the camera window immediately after successful login
                     if (OperatingSystem.IsWindows())
                     {
-                        var cameraWindow = new CameraCaptureWindow(email);
-                        cameraWindow.Owner = this;
-                        cameraWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen; // Center the window
-                        cameraWindow.Show();
+                        // Check if a camera window is already open
+                        if (_currentCameraWindow != null && _currentCameraWindow.IsVisible)
+                        {
+                            // Bring existing window to front
+                            _currentCameraWindow.Activate();
+                            _currentCameraWindow.Focus();
+                            return;
+                        }
+
+                        _currentCameraWindow = new CameraCaptureWindow(email, _authService);
+                        _currentCameraWindow.Owner = this;
+                        _currentCameraWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen; // Center the window
+                        
+                        // Handle window closing to clear the reference
+                        _currentCameraWindow.Closed += (s, args) => _currentCameraWindow = null;
+                        
+                        _currentCameraWindow.Show();
                     }
                     else
                     {
@@ -868,29 +1331,140 @@ namespace SafeExamBrowser
                                       MessageBoxImage.Warning);
                     }
 
-                    // Ensure main window stays on top after camera window is shown
-                    Dispatcher.Invoke(new Action(() =>
+                    // Move exam mode setup to background to avoid blocking UI
+                    _ = Task.Run(async () =>
                     {
-                        this.Activate();
-                        this.Focus();
-                        SetForegroundWindow(new WindowInteropHelper(this).Handle);
-                        SetWindowPos(new WindowInteropHelper(this).Handle,
-                                    (IntPtr)HWND_TOPMOST,
-                                    0, 0, 0, 0,
-                                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                    }));
+                        try
+                        {
+                            // Hook keyboard to prevent Alt+Tab and other shortcuts
+                            await Dispatcher.InvokeAsync(() => HookKeyboard());
+
+                            // Make window topmost
+                            await Dispatcher.InvokeAsync(() => this.Topmost = true);
+
+                            // Show status message
+                            await Dispatcher.InvokeAsync(() =>
+                            {
+                                statusMessage.Visibility = Visibility.Visible;
+                                statusText.Text = "Exam mode activated. All unauthorized applications have been closed.";
+                                statusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4CAF50")); // Material Design Green
+                            });
+
+                            // Ensure admin exit controls are visible and enabled
+                            await Dispatcher.InvokeAsync(() =>
+                            {
+                                adminText.Visibility = Visibility.Visible;
+                                adminPasswordBox.Visibility = Visibility.Visible;
+                                adminPasswordBox.IsEnabled = true;
+                                adminPasswordBox.Password = ""; // Clear any existing password
+                            });
+
+                            // Force the window to stay on top and update its state
+                            await Dispatcher.InvokeAsync(() =>
+                            {
+                                SetWindowPos(new WindowInteropHelper(this).Handle, 
+                                            (IntPtr)HWND_TOPMOST, 
+                                            0, 0, 0, 0, 
+                                            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                            });
+
+                            // Ensure the admin section is visible and accessible
+                            await Dispatcher.InvokeAsync(() =>
+                            {
+                                var adminBorder = this.FindName("adminBorder") as Border;
+                                if (adminBorder != null)
+                                {
+                                    adminBorder.Visibility = Visibility.Visible;
+                                    adminBorder.IsEnabled = true;
+                                    Canvas.SetZIndex(adminBorder, 1000);
+                                }
+                            });
+
+                            // Force a UI refresh
+                            await Dispatcher.InvokeAsync(() => this.UpdateLayout());
+
+                            // Ensure the window is activated and focused
+                            await Dispatcher.InvokeAsync(() =>
+                            {
+                                this.Activate();
+                                this.Focus();
+                                SetForegroundWindow(new WindowInteropHelper(this).Handle);
+                            });
+
+                            // Ensure main window stays on top after camera window is shown
+                            await Dispatcher.InvokeAsync(() =>
+                            {
+                                this.Activate();
+                                this.Focus();
+                                SetForegroundWindow(new WindowInteropHelper(this).Handle);
+                                SetWindowPos(new WindowInteropHelper(this).Handle,
+                                            (IntPtr)HWND_TOPMOST,
+                                            0, 0, 0, 0,
+                                            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                            });
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"Error in background exam setup: {ex.Message}");
+                        }
+                    });
                 }
                 else
                 {
-                    errorMessage.Text = "Invalid email or password.";
-                    errorMessage.Visibility = Visibility.Visible;
+                    string displayMessage = authErrorMessage ?? "Invalid email or password. Please try again.";
+                    
+                    // Ensure we never have an empty error message
+                    if (string.IsNullOrWhiteSpace(displayMessage))
+                    {
+                        displayMessage = "Invalid email or password. Please try again.";
+                    }
+                    
+                    Console.WriteLine($"Setting error message: '{displayMessage}'");
+                    Console.WriteLine($"Error message length: {displayMessage?.Length ?? 0}");
+                    
+                    errorMessage.Text = displayMessage;
+                    errorMessageBorder.Visibility = Visibility.Visible;
+                    
+                    Console.WriteLine($"Error message set to: '{errorMessage.Text}'");
+                    Console.WriteLine($"Error border visibility: {errorMessageBorder.Visibility}");
+                    
+                    // Clear the password field for security
+                    passwordBox.Password = "";
+                    
+                    // Focus back to the password field for easy retry
+                    passwordBox.Focus();
                 }
             }
             catch (Exception ex)
             {
-                errorMessage.Text = "An error occurred during login. Please try again.";
+                // Provide more specific error messages based on the exception type
+                string errorMessageText;
+                if (ex is HttpRequestException)
+                {
+                    errorMessageText = "Unable to connect to the server. Please check your internet connection and try again.";
+                }
+                else if (ex is TaskCanceledException)
+                {
+                    errorMessageText = "Login request timed out. Please try again.";
+                }
+                else
+                {
+                    errorMessageText = "An error occurred during login. Please try again.";
+                }
+                
+                errorMessage.Text = errorMessageText;
                 errorMessage.Visibility = Visibility.Visible;
                 Console.WriteLine($"Login error: {ex.Message}");
+            }
+            finally
+            {
+                // Restore the button state
+                if (loginButton != null)
+                {
+                    loginButton.IsEnabled = true;
+                    loginButton.Content = "Sign In";
+                    loginButton.Opacity = 1.0;
+                }
             }
         }
 
@@ -927,10 +1501,11 @@ namespace SafeExamBrowser
             var loginButton = new Button { Content = "Login", Width = 80, Height = 30, Margin = new Thickness(0, 0, 10, 0) };
             var cancelButton = new Button { Content = "Cancel", Width = 80, Height = 30 };
 
-            loginButton.Click += (s, args) =>
+            loginButton.Click += async (s, args) =>
             {
-                // TODO: Replace with actual admin password check
-                if (passwordBox.Password == "admin123")
+                // Use the authentication service to validate admin password
+                bool isValid = await _authService.ValidateAdminAsync(passwordBox.Password);
+                if (isValid)
                 {
                     dialog.DialogResult = true;
                     dialog.Close();
@@ -958,7 +1533,33 @@ namespace SafeExamBrowser
 
         private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            // Block common shortcuts
+            // Allow copy-paste shortcuts (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A)
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                if (e.Key == Key.C || e.Key == Key.V || e.Key == Key.X || e.Key == Key.A)
+                {
+                    // Allow these shortcuts to pass through
+                    return;
+                }
+            }
+
+            // Allow Win+V for clipboard access
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.V)
+            {
+                // Allow Win+V to pass through for clipboard access
+                e.Handled = false;
+                return;
+            }
+
+            // Allow Win+Down for minimize
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows && e.Key == Key.Down)
+            {
+                // Allow Win+Down to pass through for minimize
+                e.Handled = false;
+                return;
+            }
+
+            // Block other common shortcuts
             if (
                 (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control ||
                 (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt ||
@@ -987,14 +1588,24 @@ namespace SafeExamBrowser
                     e.Cancel = true;
                     MessageBox.Show("You cannot close the exam window during the exam.");
                 }
+                else
+                {
+                    // If not in exam mode, minimize to system tray instead of closing
+                    e.Cancel = true;
+                    this.WindowState = WindowState.Minimized;
+                    this.ShowInTaskbar = false;
+                    MessageBox.Show("SafeExamBrowser has been minimized to system tray. It will continue monitoring in the background.\n\nTo completely exit, use the Exit button in the application.", 
+                                  "Application Minimized", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
             }
             base.OnClosing(e);
         }
 
         private void Window_StateChanged(object sender, EventArgs e)
         {
-            if (this.WindowState == WindowState.Minimized)
-                this.Close(); // <-- Remove this if present
+            // Allow minimizing - don't auto-close
+            // if (this.WindowState == WindowState.Minimized)
+            //     this.Close();
         }
 
         private void UserIdTextBox_KeyDown(object sender, KeyEventArgs e)
@@ -1177,5 +1788,120 @@ namespace SafeExamBrowser
             dialog.Content = panel;
             dialog.ShowDialog();
         }
+
+        private void CopyAppName_Click(object sender, RoutedEventArgs e)
+        {
+            if (runningAppsList.SelectedItem != null)
+            {
+                string appName = runningAppsList.SelectedItem.ToString();
+                Clipboard.SetText(appName);
+            }
+        }
+
+        private void CopyAllApps_Click(object sender, RoutedEventArgs e)
+        {
+            var allApps = new StringBuilder();
+            foreach (var item in runningAppsList.Items)
+            {
+                allApps.AppendLine(item.ToString());
+            }
+            
+            if (allApps.Length > 0)
+            {
+                Clipboard.SetText(allApps.ToString());
+            }
+        }
+
+        // Test method to manually test TechnicalInterview111 launch
+        private void TestTechnicalInterviewLaunch_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string directPath = @"C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\TechnicalInterview111\bin\Debug\net8.0-windows\TechnicalInterview.exe";
+                
+                if (File.Exists(directPath))
+                {
+                    Console.WriteLine($"Testing launch of: {directPath}");
+                    
+                    var startInfo = new ProcessStartInfo
+                    {
+                        FileName = directPath,
+                        UseShellExecute = true,
+                        Arguments = "--from-safebrowser"
+                    };
+                    
+                    var process = Process.Start(startInfo);
+                    
+                    if (process != null)
+                    {
+                        Console.WriteLine($"Technical Interview process started successfully with ID: {process.Id}");
+                        MessageBox.Show("Technical Interview launched successfully!", "Test Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        Console.WriteLine("Failed to start Technical Interview process");
+                        MessageBox.Show("Failed to start Technical Interview process", "Test Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                }
+                else
+                {
+                    Console.WriteLine($"Direct path does not exist: {directPath}");
+                    MessageBox.Show($"Technical Interview executable not found at: {directPath}", "File Not Found", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Test launch error: {ex.Message}");
+                Console.WriteLine($"Stack trace: {ex.StackTrace}");
+                MessageBox.Show($"Test launch error: {ex.Message}", "Test Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        // Simple method to test TechnicalInterview111 launch - call this from anywhere
+        public static void TestLaunchTechnicalInterview()
+        {
+            try
+            {
+                string directPath = @"C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\TechnicalInterview111\bin\Debug\net8.0-windows\TechnicalInterview.exe";
+                
+                if (File.Exists(directPath))
+                {
+                    Console.WriteLine($"Testing launch of: {directPath}");
+                    
+                    var startInfo = new ProcessStartInfo
+                    {
+                        FileName = directPath,
+                        UseShellExecute = true,
+                        Arguments = "--from-safebrowser"
+                    };
+                    
+                    var process = Process.Start(startInfo);
+                    
+                    if (process != null)
+                    {
+                        Console.WriteLine($"Technical Interview process started successfully with ID: {process.Id}");
+                        // Don't show message box - just let it run silently
+                    }
+                    else
+                    {
+                        Console.WriteLine("Failed to start Technical Interview process");
+                        MessageBox.Show("Failed to start Technical Interview process", "Test Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                }
+                else
+                {
+                    Console.WriteLine($"Direct path does not exist: {directPath}");
+                    MessageBox.Show($"Technical Interview executable not found at: {directPath}", "File Not Found", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Test launch error: {ex.Message}");
+                Console.WriteLine($"Stack trace: {ex.StackTrace}");
+                MessageBox.Show($"Test launch error: {ex.Message}", "Test Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
     }
+
+
 }

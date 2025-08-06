@@ -1,34 +1,52 @@
-using MongoDB.Driver;
-using HRInterview.Models;
-using System.Threading.Tasks;
 using System;
+using System.Net.Http;
+using System.Text;
+using System.Threading.Tasks;
+using System.Text.Json;
+using HRInterview.Models;
+using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 
 namespace HRInterview.Services
 {
     public class AuthenticationService
     {
-        private readonly IMongoCollection<RegisteredUser> _users;
+        private readonly HttpClient _httpClient;
+        private readonly string _baseUrl;
+        private string _accessToken;
+        private string _refreshToken;
+        private string _userId;
+
+        // Static instance for sharing across the application
+        public static AuthenticationService SharedInstance { get; private set; } = new AuthenticationService();
 
         public AuthenticationService()
         {
-            try
-            {
-                Console.WriteLine("Initializing AuthenticationService...");
-                var client = new MongoClient("mongodb://localhost:27017");
-                var database = client.GetDatabase("examRegistration");
-                _users = database.GetCollection<RegisteredUser>("users");
-                Console.WriteLine("Successfully connected to MongoDB");
+            _httpClient = new HttpClient();
+            _baseUrl = "http://127.0.0.1:5000"; // FastAPI backend URL
+            _httpClient.Timeout = TimeSpan.FromSeconds(30);
+        }
 
-                // Print the number of users in the database
-                var count = _users.CountDocuments(FilterDefinition<RegisteredUser>.Empty);
-                Console.WriteLine($"Found {count} users in the database");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"MongoDB Connection Error: {ex.Message}");
-                throw;
-            }
+        public class LoginRequest
+        {
+            public string email { get; set; }
+            public string password { get; set; }
+        }
+
+        public class LoginResponse
+        {
+            public string access_token { get; set; }
+            public string token_type { get; set; }
+            public int expires_in { get; set; }
+            public string refresh_token { get; set; }
+        }
+
+        public class UserInfo
+        {
+            public string user_id { get; set; }
+            public string email { get; set; }
+            public string full_name { get; set; }
+            public string role { get; set; }
         }
 
         public async Task<bool> ValidateUserAsync(string email, string password)
@@ -39,115 +57,159 @@ namespace HRInterview.Services
                 Console.WriteLine($"Email: {email}");
                 Console.WriteLine($"Password length: {password?.Length ?? 0}");
 
-                // First, let's check if the email exists
-                var emailFilter = Builders<RegisteredUser>.Filter.Eq("email", email);
-                var userByEmail = await _users.Find(emailFilter).FirstOrDefaultAsync();
-
-                if (userByEmail == null)
+                var loginRequest = new LoginRequest
                 {
-                    Console.WriteLine("❌ Email not found in database");
-                    // List all emails in database for debugging
-                    var allUsers = await _users.Find(_ => true).ToListAsync();
-                    Console.WriteLine("\nAll emails in database:");
-                    foreach (var u in allUsers)
+                    email = email,
+                    password = password
+                };
+
+                var json = JsonSerializer.Serialize(loginRequest);
+                var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+                var url = $"{_baseUrl}/auth/login";
+                Console.WriteLine($"Request URL: {url}");
+
+                var response = await _httpClient.PostAsync(url, content);
+
+                if (response.IsSuccessStatusCode)
+                {
+                    var responseContent = await response.Content.ReadAsStringAsync();
+                    Console.WriteLine($"Response received: {responseContent}");
+
+                    var loginResponse = JsonSerializer.Deserialize<LoginResponse>(responseContent, new JsonSerializerOptions
                     {
-                        Console.WriteLine($"- {u.Email}");
+                        PropertyNameCaseInsensitive = true
+                    });
+
+                    if (loginResponse != null)
+                    {
+                        _accessToken = loginResponse.access_token;
+                        _refreshToken = loginResponse.refresh_token;
+
+                        // Extract user ID from JWT token
+                        ExtractUserIdFromToken(_accessToken);
+
+                        Console.WriteLine("✅ Login successful!");
+                        Console.WriteLine($"Access token received: {_accessToken?.Substring(0, Math.Min(20, _accessToken.Length))}...");
+                        Console.WriteLine($"Token expires in: {loginResponse.expires_in} seconds");
+                        
+                        return true;
                     }
-                    return false;
-                }
-
-                Console.WriteLine("✅ Email found in database");
-                Console.WriteLine($"User details:");
-                Console.WriteLine($"- Name: {userByEmail.FirstName} {userByEmail.LastName}");
-                Console.WriteLine($"- Email verified: {userByEmail.IsEmailVerified}");
-                Console.WriteLine($"- Stored password length: {userByEmail.Password?.Length ?? 0}");
-                Console.WriteLine($"- Input password length: {password?.Length ?? 0}");
-
-                // Now check both email and password
-                var filter = Builders<RegisteredUser>.Filter.And(
-                    Builders<RegisteredUser>.Filter.Eq("email", email),
-                    Builders<RegisteredUser>.Filter.Eq("password", password)
-                );
-
-                var user = await _users.Find(filter).FirstOrDefaultAsync();
-                var isAuthenticated = user != null;
-
-                if (isAuthenticated)
-                {
-                    Console.WriteLine("✅ Password match successful!");
-                    Console.WriteLine($"Successfully authenticated user: {user.FirstName} {user.LastName}");
                 }
                 else
                 {
-                    Console.WriteLine("❌ Password does not match");
-                    Console.WriteLine($"Stored password: {userByEmail.Password}");
-                    Console.WriteLine($"Input password: {password}");
+                    var errorContent = await response.Content.ReadAsStringAsync();
+                    Console.WriteLine($"❌ Login failed: {response.StatusCode} - {errorContent}");
                 }
 
-                return isAuthenticated;
+                return false;
+            }
+            catch (HttpRequestException ex)
+            {
+                Console.WriteLine($"❌ HTTP request error: {ex.Message}");
+                return false;
+            }
+            catch (TaskCanceledException ex)
+            {
+                Console.WriteLine($"❌ Request timeout: {ex.Message}");
+                return false;
+            }
+            catch (JsonException ex)
+            {
+                Console.WriteLine($"❌ JSON parsing error: {ex.Message}");
+                return false;
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"❌ Authentication error: {ex.Message}");
-                Console.WriteLine($"Stack trace: {ex.StackTrace}");
+                Console.WriteLine($"❌ Unexpected error: {ex.Message}");
                 return false;
             }
         }
 
         public async Task<bool> IsEmailVerifiedAsync(string email)
         {
-            try
+            // For now, return true since we're using backend authentication
+            // This can be enhanced later if needed
+            return true;
+        }
+
+        public string GetAccessToken()
+        {
+            return _accessToken;
+        }
+
+        public string GetRefreshToken()
+        {
+            return _refreshToken;
+        }
+
+        public void SetAccessToken(string token)
+        {
+            _accessToken = token;
+            // Extract user ID from the token when it's set
+            if (!string.IsNullOrEmpty(token))
             {
-                var filter = Builders<RegisteredUser>.Filter.And(
-                    Builders<RegisteredUser>.Filter.Eq("email", email),
-                    Builders<RegisteredUser>.Filter.Eq("isEmailVerified", true)
-                );
-                
-                var verifiedUsers = await _users.Find(filter).ToListAsync();
-                return verifiedUsers.Any();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Email verification check error: {ex.Message}");
-                return false;
+                ExtractUserIdFromToken(token);
             }
         }
 
-        // Debug method to check user in database
-        public async Task<bool> CheckUserInDatabase(string email)
+        public void SetRefreshToken(string token)
+        {
+            _refreshToken = token;
+        }
+
+        public bool IsAuthenticated()
+        {
+            return !string.IsNullOrEmpty(_accessToken);
+        }
+
+        public void Logout()
+        {
+            _accessToken = null;
+            _refreshToken = null;
+            _userId = null;
+        }
+
+        public string GetUserId()
+        {
+            return _userId;
+        }
+
+        public void SetUserId(string userId)
+        {
+            _userId = userId;
+        }
+
+        private void ExtractUserIdFromToken(string token)
         {
             try
             {
-                Console.WriteLine("\nDebug: Checking user details in database");
-                var user = await _users.Find(u => u.Email == email).FirstOrDefaultAsync();
-                
-                if (user != null)
+                if (string.IsNullOrEmpty(token))
+                    return;
+
+                var handler = new JwtSecurityTokenHandler();
+                var jsonToken = handler.ReadJwtToken(token);
+
+                var userIdClaim = jsonToken.Claims.FirstOrDefault(claim => claim.Type == "user_id");
+                if (userIdClaim != null)
                 {
-                    Console.WriteLine("User found in database:");
-                    Console.WriteLine($"Email: {user.Email}");
-                    Console.WriteLine($"Name: {user.FirstName} {user.LastName}");
-                    Console.WriteLine($"Password length: {user.Password?.Length ?? 0} characters");
-                    return true;
+                    _userId = userIdClaim.Value;
+                    Console.WriteLine($"Extracted user ID from token: {_userId}");
                 }
                 else
                 {
-                    Console.WriteLine("User not found in database");
-                    
-                    // List all emails in database for debugging
-                    var allUsers = await _users.Find(_ => true).ToListAsync();
-                    Console.WriteLine("\nAll emails in database:");
-                    foreach (var u in allUsers)
-                    {
-                        Console.WriteLine($"- {u.Email}");
-                    }
-                    return false;
+                    Console.WriteLine("No user_id claim found in token");
                 }
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Debug check error: {ex.Message}");
-                return false;
+                Console.WriteLine($"Error extracting user ID from token: {ex.Message}");
             }
+        }
+
+        public void Dispose()
+        {
+            _httpClient?.Dispose();
         }
     }
 } 

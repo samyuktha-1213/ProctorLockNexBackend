@@ -1,9 +1,10 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using AForge.Video;
 using AForge.Video.DirectShow;
 using System.IO;
@@ -25,11 +26,24 @@ namespace SafeExamBrowser
         private readonly MongoDBService _mongoDBService;
         private readonly SupabaseService _supabaseService;
         private string username;
+        private AuthenticationService _authService;
 
-        public CameraCaptureWindow(string username)
+        public CameraCaptureWindow(string username, AuthenticationService authService)
         {
-            InitializeComponent();
             this.username = username;
+            this._authService = authService;
+            
+            Console.WriteLine($"CameraCaptureWindow.Constructor: Called with authService: {(authService != null ? "NOT NULL" : "NULL")}");
+            if (authService != null)
+            {
+                var userId = authService.GetCurrentUserId();
+                var token = authService.GetCurrentToken();
+                Console.WriteLine($"CameraCaptureWindow.Constructor: authService has UserId: {userId}, Token: {(token != null ? "Present" : "NULL")}");
+            }
+            
+            InitializeComponent();
+            
+            // Initialize services
             _mongoDBService = new MongoDBService();
             _supabaseService = new SupabaseService(new Config.SupabaseSettings
             {
@@ -37,46 +51,28 @@ namespace SafeExamBrowser
                 Key = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhib3V3dWdxeWJxanFlZHdyZmt0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDc4MDQzODMsImV4cCI6MjA2MzM4MDM4M30._Ea3JcWudg_x0H1CfcJeNNu6NnTpihoQJ5UefDZlbUI",
                 BucketName = "login-photos"
             });
-
-            // Set initial button styles
-            confirmButton.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(76, 175, 80)); // Material Design Green
-            confirmButton.Foreground = System.Windows.Media.Brushes.White;
             
-            cancelButton.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(244, 67, 54)); // Material Design Red
-            cancelButton.Foreground = System.Windows.Media.Brushes.White;
-
-            // Set initial button content to only display text
-            var confirmText = new TextBlock
-            {
-                Text = "Confirm",
-                FontSize = 14,
-                Foreground = System.Windows.Media.Brushes.White,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            confirmButton.Content = confirmText;
-
-            var cancelText = new TextBlock
-            {
-                Text = "Cancel",
-                FontSize = 14,
-                Foreground = System.Windows.Media.Brushes.White,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            cancelButton.Content = cancelText;
-
-            Loaded += CameraCaptureWindow_Loaded;
-            Closing += CameraCaptureWindow_Closing;
+            // Set up event handlers
+            this.Loaded += CameraCaptureWindow_Loaded;
+            this.Closing += CameraCaptureWindow_Closing;
             
-            // Set window properties to ensure it doesn't block the main window
-            this.Topmost = false;
-            this.WindowStyle = WindowStyle.ToolWindow;
-            this.ResizeMode = ResizeMode.CanMinimize;
-            this.ShowInTaskbar = false;
+            // Set window properties
+            this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            this.ResizeMode = ResizeMode.NoResize;
+            this.WindowStyle = WindowStyle.SingleBorderWindow;
+            this.Topmost = true;
         }
 
         private void CameraCaptureWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            InitializeCamera();
+            // Show immediate feedback to user
+            cameraPreview.Source = null;
+            
+            // Initialize camera in background to avoid blocking UI
+            _ = Task.Run(() =>
+            {
+                Dispatcher.Invoke(() => InitializeCamera());
+            });
         }
 
         private void InitializeCamera()
@@ -196,16 +192,21 @@ namespace SafeExamBrowser
         {
             try
             {
+                Console.WriteLine($"CameraCaptureWindow.StartExam_Click: Starting exam...");
+                Console.WriteLine($"CameraCaptureWindow.StartExam_Click: _authService is: {(_authService != null ? "NOT NULL" : "NULL")}");
+                
                 // Stop camera first
                 StopCamera();
 
                 // Now show the instruction page
-                var instructionPage = new InstructionPage(false, "user");
+                Console.WriteLine($"CameraCaptureWindow.StartExam_Click: Creating InstructionPage...");
+                var instructionPage = new InstructionPage(false, "user", _authService);
                 instructionPage.Show();
                 this.Close();
             }
             catch (Exception ex)
             {
+                Console.WriteLine($"CameraCaptureWindow.StartExam_Click: Error: {ex.Message}");
                 MessageBox.Show($"Error transitioning to instruction page: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
