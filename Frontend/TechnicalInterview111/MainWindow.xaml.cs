@@ -168,29 +168,26 @@ namespace TechnicalInterview
             DetectRunningApps();
 
             // Check if this application was launched from SafeExamBrowser (indicating Round 1 completion)
-            // If launched from SafeExamBrowser, automatically start the interview
             string[] args = Environment.GetCommandLineArgs();
             bool launchedFromSafeExamBrowser = args.Length > 1 && args[1] == "--from-safebrowser";
             
             if (launchedFromSafeExamBrowser)
             {
-                Console.WriteLine("Technical Interview launched from SafeExamBrowser. Starting interview automatically...");
-                
-                // Hide the main window immediately - we don't want to show the system check page
-                this.Hide();
-                
-                // Automatically start the interview after a short delay to ensure UI is ready
-                await Task.Delay(1000);
-                
-                // Simulate clicking the start interview button
-                Console.WriteLine("Calling StartInterviewButton_Click...");
-                StartInterviewButton_Click(null, null);
-                Console.WriteLine("StartInterviewButton_Click completed");
+                Console.WriteLine("Technical Interview launched from SafeExamBrowser. User has completed Round 1.");
+                // Even for users who have passed Round 1, we still go through the login flow
+                // This ensures consistent experience and proper authentication
             }
             else
             {
-                Console.WriteLine("Technical Interview application loaded. Ready to start interview.");
+                Console.WriteLine("Technical Interview application loaded. User may or may not have completed Round 1.");
             }
+            
+            // All users go through the same flow:
+            // 1. System check
+            // 2. Login
+            // 3. Camera capture overlay on login card
+            // 4. Status check (determines if Round 1 is passed)
+            // 5. Appropriate next step based on status
         }
 
         private void MainWindow_SourceInitialized(object sender, EventArgs e)
@@ -605,6 +602,9 @@ namespace TechnicalInterview
             preExamGrid.Visibility = Visibility.Collapsed;
             examGrid.Visibility = Visibility.Visible;
 
+            // Show login interface first
+            ShowLoginInterface();
+
             // Start the background checking timer
             appCheckTimer.Start();
 
@@ -625,11 +625,236 @@ namespace TechnicalInterview
             this.Topmost = true;
             this.WindowState = WindowState.Maximized;
             this.PreviewKeyDown += MainWindow_PreviewKeyDown;
-
-
         }
 
+        private void ShowLoginInterface()
+        {
+            // Show login interface
+            loginStackPanel.Visibility = Visibility.Visible;
+            interviewStackPanel.Visibility = Visibility.Collapsed;
+            cameraOverlay.Visibility = Visibility.Collapsed;
+        }
 
+        private async void LoginButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                // Disable login button
+                loginButton.IsEnabled = false;
+                loginButton.Content = "Signing In...";
+
+                string email = emailTextBox.Text.Trim();
+                string password = passwordBox.Password;
+
+                if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(password))
+                {
+                    ShowLoginError("Please enter both email and password.");
+                    return;
+                }
+
+                // Attempt login
+                bool loginSuccess = await _authService.LoginAsync(email, password);
+                
+                if (loginSuccess)
+                {
+                    // Show camera capture overlay on top of login card
+                    ShowCameraCaptureOverlay();
+                }
+                else
+                {
+                    ShowLoginError("Invalid email or password. Please try again.");
+                }
+            }
+            catch (Exception ex)
+            {
+                ShowLoginError($"Login error: {ex.Message}");
+            }
+            finally
+            {
+                // Re-enable login button
+                loginButton.IsEnabled = true;
+                loginButton.Content = "Sign In";
+            }
+        }
+
+        private void ShowLoginError(string message)
+        {
+            loginStatusText.Text = message;
+            loginStatusText.Visibility = Visibility.Visible;
+        }
+
+        private void ShowCameraCaptureOverlay()
+        {
+            // Hide login interface
+            loginStackPanel.Visibility = Visibility.Collapsed;
+            
+            // Show camera overlay
+            cameraOverlay.Visibility = Visibility.Visible;
+            
+            // Initialize camera preview
+            InitializeCameraPreview();
+        }
+
+        private void InitializeCameraPreview()
+        {
+            // This would initialize the camera preview in the overlay
+            // For now, we'll use a placeholder image
+            cameraPreviewImage.Source = null;
+            
+            // In a real implementation, you would start the camera here
+            // and show the live preview in cameraPreviewImage
+        }
+
+        private void CapturePhotoButton_Click(object sender, RoutedEventArgs e)
+        {
+            // Simulate photo capture
+            // In a real implementation, you would capture the photo here
+            
+            // Hide camera overlay
+            cameraOverlay.Visibility = Visibility.Collapsed;
+            
+            // Check user status and proceed accordingly
+            CheckUserStatusAndProceed();
+        }
+
+        private void CancelCaptureButton_Click(object sender, RoutedEventArgs e)
+        {
+            // Hide camera overlay and show login again
+            cameraOverlay.Visibility = Visibility.Collapsed;
+            loginStackPanel.Visibility = Visibility.Visible;
+        }
+
+        private async void CheckUserStatusAndProceed()
+        {
+            try
+            {
+                // Get current user ID
+                string userId = _authService.GetUserId();
+                
+                // Check if user has already passed Round 1
+                bool hasPassedRound1 = await CheckIfUserPassedRound1(userId);
+                
+                if (hasPassedRound1)
+                {
+                    // Show confirmation dialog for moving to technical interview
+                    ShowRound1PassedConfirmation();
+                }
+                else
+                {
+                    // User hasn't passed Round 1, show message and redirect to Round 1
+                    ShowRound1NotCompletedMessage();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error checking user status: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void ShowRound1NotCompletedMessage()
+        {
+            var result = MessageBox.Show(
+                "You have not completed Round 1 yet. You need to complete Round 1 before proceeding to the Technical Interview.\n\nWould you like to be redirected to Round 1 (SafeExamBrowser)?",
+                "Round 1 Not Completed",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+
+            if (result == MessageBoxResult.Yes)
+            {
+                // Redirect to Round 1 (SafeExamBrowser)
+                LaunchRound1();
+            }
+            else
+            {
+                // Go back to login
+                loginStackPanel.Visibility = Visibility.Visible;
+            }
+        }
+
+        private void LaunchRound1()
+        {
+            try
+            {
+                // Launch SafeExamBrowser for Round 1
+                System.Diagnostics.Process.Start("SafeExamBrowser.exe");
+                
+                // Close this application
+                Application.Current.Shutdown();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error launching Round 1: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                loginStackPanel.Visibility = Visibility.Visible;
+            }
+        }
+
+        private async Task<bool> CheckIfUserPassedRound1(string userId)
+        {
+            try
+            {
+                // Check if the application was launched from SafeExamBrowser (indicating Round 1 completion)
+                string[] args = Environment.GetCommandLineArgs();
+                bool launchedFromSafeExamBrowser = args.Length > 1 && args[1] == "--from-safebrowser";
+                
+                if (launchedFromSafeExamBrowser)
+                {
+                    Console.WriteLine($"User {userId} has passed Round 1 (launched from SafeExamBrowser)");
+                    return true;
+                }
+                
+                // In a real implementation, you would also check the user's status in the database
+                // Example: return await _authService.CheckUserRound1Status(userId);
+                
+                // For demonstration, let's simulate different scenarios
+                // You can change this to test different flows
+                bool simulatePassedRound1 = false; // Change to true to simulate passed Round 1
+                
+                if (simulatePassedRound1)
+                {
+                    Console.WriteLine($"User {userId} has passed Round 1 (simulated)");
+                    return true;
+                }
+                else
+                {
+                    Console.WriteLine($"User {userId} has not passed Round 1 yet");
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error checking Round 1 status: {ex.Message}");
+                return false;
+            }
+        }
+
+        private void ShowRound1PassedConfirmation()
+        {
+            var result = MessageBox.Show(
+                "You have already completed Round 1 successfully. Do you want to proceed to the Technical Interview?\n\nThis will start the technical interview process with instructions and voice check.",
+                "Round 1 Completed",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (result == MessageBoxResult.Yes)
+            {
+                ShowTechnicalInterviewInterface();
+            }
+            else
+            {
+                // Go back to login
+                loginStackPanel.Visibility = Visibility.Visible;
+            }
+        }
+
+        private void ShowTechnicalInterviewInterface()
+        {
+            // Hide login and camera overlay
+            loginStackPanel.Visibility = Visibility.Collapsed;
+            cameraOverlay.Visibility = Visibility.Collapsed;
+            
+            // Show technical interview interface
+            interviewStackPanel.Visibility = Visibility.Visible;
+        }
 
         private void Window_KeyDown(object sender, KeyEventArgs e)
         {
@@ -662,35 +887,6 @@ namespace TechnicalInterview
                 e.Handled = true;
             }
         }
-
-
-
-        // Admin exit functionality commented out
-        /*
-        private void ExitButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (adminPasswordBox.Password == "admin123")
-            {
-                ExitExamMode();
-            }
-            else
-            {
-                MessageBox.Show("Invalid admin password!", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                adminPasswordBox.Password = "";
-            }
-        }
-        */
-
-        // Admin functionality commented out
-        /*
-        private void AdminPasswordBox_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Enter)
-            {
-                ExitButton_Click(sender, e);
-            }
-        }
-        */
 
         private void ExitExamMode()
         {
@@ -830,9 +1026,74 @@ namespace TechnicalInterview
                     startButton.Opacity = 0.8;
                 }
 
+                // Start the technical interview flow
+                await StartTechnicalInterviewFlow();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Start interview error: {ex.Message}");
+                MessageBox.Show($"Error starting interview: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                // Restore start button
+                var startButton = sender as Button;
+                if (startButton != null)
+                {
+                    startButton.IsEnabled = true;
+                    startButton.Content = "Start Interview";
+                    startButton.Opacity = 1.0;
+                }
+            }
+        }
+
+        private async Task StartTechnicalInterviewFlow()
+        {
+            try
+            {
+                // Step 1: Show instruction page
+                await ShowInstructionPage();
+                
+                // Step 2: Show voice check page
+                await ShowVoiceCheckPage();
+                
+                // Step 3: Start the actual interview
+                await StartActualInterview();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Technical interview flow error: {ex.Message}");
+                throw;
+            }
+        }
+
+        private async Task ShowInstructionPage()
+        {
+            // Create and show instruction window
+            var instructionWindow = new TechnicalInterviewInstructionWindow();
+            instructionWindow.Owner = this;
+            instructionWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            
+            // Show the instruction window and wait for it to close
+            instructionWindow.ShowDialog();
+        }
+
+        private async Task ShowVoiceCheckPage()
+        {
+            // Create and show voice check window
+            var voiceCheckWindow = new VoiceCheckWindow();
+            voiceCheckWindow.Owner = this;
+            voiceCheckWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            
+            // Show the voice check window and wait for it to close
+            voiceCheckWindow.ShowDialog();
+        }
+
+        private async Task StartActualInterview()
+        {
                 Console.WriteLine("Creating CameraCaptureWindow...");
-                // IMMEDIATELY show camera window first - this is the priority!
-                var cameraWindow = new CameraCaptureWindow("demo@example.com", _authService);
+            // Show camera window for the actual interview
+            var cameraWindow = new CameraCaptureWindow(_authService.GetUserId(), _authService);
                 cameraWindow.Owner = this;
                 cameraWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen;
                 cameraWindow.Show();
@@ -840,34 +1101,26 @@ namespace TechnicalInterview
                 cameraWindow.Focus();
                 Console.WriteLine("CameraCaptureWindow shown and activated");
 
-                // Now do the background setup in parallel (non-blocking)
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
                         // Set up exam mode
                         examModeActive = true;
                         
                         // Hook keyboard to prevent Alt+Tab and other shortcuts
-                        await Dispatcher.InvokeAsync(() => HookKeyboard());
+            HookKeyboard();
 
                         // Start the background checking timer
-                        await Dispatcher.InvokeAsync(() => appCheckTimer.Start());
+            appCheckTimer.Start();
 
                         // Update UI elements
-                        await Dispatcher.InvokeAsync(() =>
-                        {
-                            // Make window topmost
                             this.Topmost = true;
 
                             // Show status message
                             statusMessage.Visibility = Visibility.Visible;
-                            statusText.Text = "Exam mode activated. All unauthorized applications have been closed.";
+            statusText.Text = "Technical Interview mode activated. All unauthorized applications have been closed.";
                             statusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4CAF50"));
 
-                            // Make window non-resizable and non-movable
+            // Make window non-resizable and non-movable
                             this.ResizeMode = ResizeMode.NoResize;
-                            this.WindowStyle = WindowStyle.None;
+            this.WindowStyle = WindowStyle.None;
                             this.Topmost = true;
                             this.WindowState = WindowState.Maximized;
                             this.PreviewKeyDown += MainWindow_PreviewKeyDown;
@@ -885,29 +1138,6 @@ namespace TechnicalInterview
                             this.Activate();
                             this.Focus();
                             SetForegroundWindow(new WindowInteropHelper(this).Handle);
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"Background setup error: {ex.Message}");
-                    }
-                });
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Start interview error: {ex.Message}");
-            }
-            finally
-            {
-                // Restore start button
-                var startButton = sender as Button;
-                if (startButton != null)
-                {
-                    startButton.IsEnabled = true;
-                    startButton.Content = "Start Interview";
-                    startButton.Opacity = 1.0;
-                }
-            }
         }
 
         private void InitializeExam()

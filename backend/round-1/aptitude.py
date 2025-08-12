@@ -15,7 +15,7 @@ import random
 import math
 import aiohttp
 from datetime import datetime
-from aptitude_functions import parse_docx_and_upload_images, upload_image_to_supabase
+from aptitude_functions import parse_docx_and_upload_images, parse_docx_and_upload_images_structured, parse_docx_and_upload_images_safe, parse_docx_and_upload_images_memory, parse_docx_and_upload_images_simple, parse_docx_and_upload_images_relationship_based, upload_image_to_supabase, validate_image_upload
 from Auth.auth_service import AuthService
 
 
@@ -344,40 +344,54 @@ async def upload_docx(file: UploadFile = File(...)):
     if not file.filename or not file.filename.endswith(".docx"):
         raise HTTPException(status_code=400, detail="Only .docx files are supported.")
     
-    # Save the uploaded .docx temporarily
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".docx") as tmp:
-        tmp.write(await file.read())
-        tmp_path = tmp.name
-
-    # Process the file
-    questions = await parse_docx_and_upload_images(tmp_path)
-
-    # Save each question to MongoDB
-    inserted_ids = []
-    for q in questions:
-        result = await collection.insert_one(q)
-        inserted_ids.append(str(result.inserted_id))
-
-    os.remove(tmp_path)
-    
-    # Debug information
-    debug_info = []
-    for i, q in enumerate(questions, 1):
-        debug_info.append({
-            "question_number": i,
-            "has_question_image": bool(q.get("question_img")),
-            "question_img_url": q.get("question_img"),
-            "options_with_images": {
-                k: bool(v.get("img_url")) for k, v in q.get("options", {}).items()
-            }
-        })
-    
-    return {
-        "message": "Questions uploaded successfully", 
-        "inserted": len(inserted_ids), 
-        "ids": inserted_ids,
-        "debug_info": debug_info
-    }
+    try:
+        # Read file bytes directly
+        file_bytes = await file.read()
+        
+        # Process the file using the superior relationship-based approach (most accurate)
+        questions = await parse_docx_and_upload_images_relationship_based(file_bytes)
+        
+        # Get expected image count from the processed questions
+        total_images = 0
+        for q in questions:
+            if q.get("question_img"):
+                total_images += 1
+            for option_data in q.get("options", {}).values():
+                if option_data.get("img_url"):
+                    total_images += 1
+        
+        # Save each question to MongoDB
+        inserted_ids = []
+        for q in questions:
+            result = await collection.insert_one(q)
+            inserted_ids.append(str(result.inserted_id))
+        
+        # Validate the upload
+        validation_report = await validate_image_upload(questions, total_images)
+        
+        # Debug information
+        debug_info = []
+        for i, q in enumerate(questions, 1):
+            debug_info.append({
+                "question_number": i,
+                "has_question_image": bool(q.get("question_img")),
+                "question_img_url": q.get("question_img"),
+                "options_with_images": {
+                    k: bool(v.get("img_url")) for k, v in q.get("options", {}).items()
+                }
+            })
+        
+        return {
+            "message": "Questions uploaded successfully", 
+            "inserted": len(inserted_ids), 
+            "ids": inserted_ids,
+            "debug_info": debug_info,
+            "validation_report": validation_report
+        }
+        
+    except Exception as e:
+        print(f"Error in upload_docx: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error processing file: {str(e)}")
 
 @aptitude.post("/aptitude/upload_single_question", response_model=AptitudeQuestionModel, tags=["Aptitude - Question Upload"])
 async def upload_single_question(question: dict = Body(...)):

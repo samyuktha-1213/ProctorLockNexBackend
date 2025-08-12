@@ -1010,7 +1010,7 @@ namespace SafeExamBrowser
                             // Launch TechnicalInterview111 and make it visible
                             try
                             {
-                                string directPath = @"C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\TechnicalInterview111\bin\Debug\net8.0-windows\TechnicalInterview.exe";
+                                string directPath = @"../TechnicalInterview111/bin/Debug/net8.0-windows/TechnicalInterview.exe";
                                 
                                 if (File.Exists(directPath))
                                 {
@@ -1142,7 +1142,7 @@ namespace SafeExamBrowser
                             try
                             {
                                 // Use the direct path that we know exists
-                                string technicalInterviewPath = @"C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\TechnicalInterview111\bin\Debug\net8.0-windows\TechnicalInterview.exe";
+                                string technicalInterviewPath = @"../TechnicalInterview111/bin/Debug/net8.0-windows/TechnicalInterview.exe";
                                 
                                 if (!File.Exists(technicalInterviewPath))
                                 {
@@ -1817,7 +1817,7 @@ namespace SafeExamBrowser
         {
             try
             {
-                string directPath = @"C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\TechnicalInterview111\bin\Debug\net8.0-windows\TechnicalInterview.exe";
+                string directPath = @"../TechnicalInterview111/bin/Debug/net8.0-windows/TechnicalInterview.exe";
                 
                 if (File.Exists(directPath))
                 {
@@ -1862,7 +1862,7 @@ namespace SafeExamBrowser
         {
             try
             {
-                string directPath = @"C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\TechnicalInterview111\bin\Debug\net8.0-windows\TechnicalInterview.exe";
+                string directPath = @"../TechnicalInterview111/bin/Debug/net8.0-windows/TechnicalInterview.exe";
                 
                 if (File.Exists(directPath))
                 {

@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("Nexnora Technologies Private Limited")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+4ad4029a646c4563d67387d145b276462ba69805")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+77a9475db2348c82423861218196504137a9e403")]
 [assembly: System.Reflection.AssemblyProductAttribute("Technical Interview")]
 [assembly: System.Reflection.AssemblyTitleAttribute("TechnicalInterview")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

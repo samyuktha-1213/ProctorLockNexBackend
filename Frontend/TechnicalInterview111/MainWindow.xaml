@@ -389,6 +389,119 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Login Interface -->
+                <StackPanel x:Name="loginStackPanel" Grid.Row="1" Margin="0,10" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Border Style="{StaticResource CardStyle}" 
+                            MaxWidth="400" 
+                            MinHeight="300" 
+                            Padding="30">
+                        <StackPanel>
+                            <TextBlock Text="Technical Interview Login" 
+                                       FontSize="24" 
+                                       FontWeight="Bold" 
+                                       Foreground="#1A237E"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,0,0,20"/>
+                            
+                            <TextBlock Text="Email:" 
+                                       FontSize="14" 
+                                       FontWeight="SemiBold" 
+                                       Foreground="#37474F"
+                                       Margin="0,0,0,5"/>
+                            <TextBox x:Name="emailTextBox" 
+                                     Style="{StaticResource ModernTextBox}"
+                                     Height="40" 
+                                     Margin="0,0,0,15"
+                                     Padding="10,8"
+                                     BorderThickness="1"
+                                     BorderBrush="#E0E0E0"
+                                     Background="White"
+                                     VerticalContentAlignment="Center"/>
+                            
+                            <TextBlock Text="Password:" 
+                                       FontSize="14" 
+                                       FontWeight="SemiBold" 
+                                       Foreground="#37474F"
+                                       Margin="0,0,0,5"/>
+                            <PasswordBox x:Name="passwordBox" 
+                                         Height="40" 
+                                         Margin="0,0,0,20"
+                                         Padding="10,8"
+                                         BorderThickness="1"
+                                         BorderBrush="#E0E0E0"
+                                         Background="White"
+                                         VerticalContentAlignment="Center"/>
+                            
+                            <Button x:Name="loginButton"
+                                    Content="Sign In"
+                                    Style="{StaticResource ActionButton}"
+                                    Height="45"
+                                    FontSize="16"
+                                    FontWeight="SemiBold"
+                                    Click="LoginButton_Click"
+                                    Margin="0,10,0,0"/>
+                            
+                            <TextBlock x:Name="loginStatusText"
+                                       Text=""
+                                       FontSize="12"
+                                       Foreground="#F44336"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,10,0,0"
+                                       Visibility="Collapsed"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Camera Capture Overlay -->
+                <Border x:Name="cameraOverlay"
+                        Grid.Row="1"
+                        Background="#80000000"
+                        Visibility="Collapsed">
+                    <Border Style="{StaticResource CardStyle}"
+                            MaxWidth="500"
+                            MaxHeight="400"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Background="White">
+                        <StackPanel>
+                            <TextBlock Text="Photo Verification" 
+                                       FontSize="20" 
+                                       FontWeight="Bold" 
+                                       Foreground="#1A237E"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,0,0,15"/>
+                            
+                            <Border Background="#F8F9FA" 
+                                    CornerRadius="8" 
+                                    BorderBrush="#E0E0E0" 
+                                    BorderThickness="1"
+                                    Height="200"
+                                    Margin="0,0,0,15">
+                                <Image x:Name="cameraPreviewImage" 
+                                       Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Border>
+                            
+                            <StackPanel Orientation="Horizontal" 
+                                        HorizontalAlignment="Center">
+                                <Button x:Name="capturePhotoButton"
+                                        Content="Capture Photo"
+                                        Style="{StaticResource ActionButton}"
+                                        Height="35"
+                                        FontSize="14"
+                                        Click="CapturePhotoButton_Click"
+                                        Margin="0,0,10,0"/>
+                                <Button x:Name="cancelCaptureButton"
+                                        Content="Cancel"
+                                        Style="{StaticResource DangerButton}"
+                                        Height="35"
+                                        FontSize="14"
+                                        Click="CancelCaptureButton_Click"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Border>
+
                 <!-- Direct Technical Interview Interface -->
                 <StackPanel x:Name="interviewStackPanel" Grid.Row="1" Margin="0,10" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <!-- Technical Interview Interface -->

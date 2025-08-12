@@ -1,156 +1,425 @@
-from fastapi import APIRouter, File, UploadFile, HTTPException, Form, Depends
-from motor.motor_asyncio import AsyncIOMotorClient
-import logging
-from typing import Optional
-from face_models import (
-    FaceComparisonResponse, 
-    FaceComparisonSettings,
-    DeepFaceComparisonConfig
-)
-from face_functions import FaceComparisonService
-from dotenv import load_dotenv
-import os
+# from fastapi import APIRouter, File, UploadFile, HTTPException, Form, Depends
+# from motor.motor_asyncio import AsyncIOMotorClient
+# from bson import ObjectId
+# from typing import Optional
+# from dotenv import load_dotenv
+# import logging
+# import os
+# from face_models import FaceComparisonResponse
+# from face_functions import (
+#     download_image_from_url,
+#     process_uploaded_image,
+#     save_temp_image,
+#     compare_faces_deepface,
+#     safe_compare_faces,
+#     initialize_all_models
+# )
+# from Auth.auth_service import AuthService
+# import motor.motor_asyncio
 
+# logger = logging.getLogger(__name__)
+
+# face_router = APIRouter(prefix="/face", tags=["Face Comparison"])
+
+# load_dotenv()
+
+# MONGO_URI = os.getenv("MONGO_URI")
+
+# client = motor.motor_asyncio.AsyncIOMotorClient(MONGO_URI)
+# db = client["ProctorLockExamNext"]
+# collection = db["users"]
+
+# # Initialize auth service
+# auth_service = AuthService(client)
+
+# # Note: Model initialization is now handled on-demand to avoid sequential layer errors
+# logger.info("DeepFace models will be initialized on first use to avoid sequential layer errors")
+
+# @face_router.on_event("startup")
+# async def startup_event():
+#     """Initialize models when the application starts"""
+#     initialize_all_models()
+    
+# @face_router.post("/compare-faces", response_model=FaceComparisonResponse)
+# async def compare_faces_route(
+#     user_id: str = Form(...),
+#     uploaded_image: UploadFile = File(...),
+#     model: str = Form("VGG-Face"),
+#     detector: str = Form("opencv"),
+#     similarity_threshold: float = Form(70.0),
+# ):
+#     """Compare uploaded image with user's photo from MongoDB using DeepFace"""
+#     temp_files = []
+    
+#     try:
+#         # Validate similarity threshold
+#         if not 0.0 <= similarity_threshold <= 100.0:
+#             similarity_threshold = 70.0
+        
+#         # Validate model and detector choices
+#         valid_models = ['VGG-Face', 'Facenet', 'OpenFace', 'DeepFace', 'DeepID', 'ArcFace', 'Dlib']
+#         valid_detectors = ['opencv', 'ssd', 'dlib', 'mtcnn', 'retinaface']
+        
+#         if model not in valid_models:
+#             model = 'VGG-Face'
+#         if detector not in valid_detectors:
+#             detector = 'opencv'
+        
+#         # Validate uploaded file
+#         if not uploaded_image.content_type.startswith('image/'):
+#             raise HTTPException(status_code=400, detail="Uploaded file must be an image")
+        
+#         # Convert string ID to ObjectId
+#         try:
+#             object_id = ObjectId(user_id)
+#         except Exception:
+#             raise HTTPException(status_code=400, detail="Invalid user ID format")
+        
+#         # Get user from MongoDB
+#         user_doc = await collection.find_one({"_id": object_id})
+#         if not user_doc:
+#             raise HTTPException(status_code=404, detail="User not found")
+        
+#         # Get user's photo URL from database
+#         if "photo_url" not in user_doc or not user_doc["photo_url"]:
+#             raise HTTPException(status_code=404, detail="User photo URL not found in database")
+        
+#         user_photo_url = user_doc["photo_url"]
+#         user_name = user_doc.get("name", "Unknown")
+        
+#         # Process both images
+#         logger.info(f"Processing images for user: {user_name} (ID: {user_id})")
+        
+#         # Download and save database image as temporary file
+#         db_image = download_image_from_url(user_photo_url)
+#         db_temp_path = save_temp_image(db_image)
+#         temp_files.append(db_temp_path)
+        
+#         # Process and save uploaded image as temporary file
+#         uploaded_image_array = process_uploaded_image(uploaded_image)
+#         uploaded_temp_path = save_temp_image(uploaded_image_array)
+#         temp_files.append(uploaded_temp_path)
+        
+#         # Compare faces using DeepFace with custom threshold
+#         logger.info(f"Comparing faces using DeepFace with {similarity_threshold}% threshold...")
+#         try:
+#             # Try the safe comparison first
+#             comparison_result = safe_compare_faces(
+#                 db_temp_path, 
+#                 uploaded_temp_path, 
+#                 model_name=model,
+#                 similarity_threshold=similarity_threshold
+#             )
+#         except Exception as e:
+#             logger.warning(f"Safe comparison failed, trying original method: {e}")
+#             # Fallback to original method
+#             comparison_result = compare_faces_deepface(
+#                 db_temp_path, 
+#                 uploaded_temp_path, 
+#                 model_name=model,
+#                 similarity_threshold=similarity_threshold
+#             )
+        
+#         # Enhanced message based on similarity percentage
+#         if comparison_result["is_match"]:
+#             message = f"Same person detected - {comparison_result['similarity_percentage']}% similarity"
+#         else:
+#             message = f"Different person detected - {comparison_result['similarity_percentage']}% similarity (below {similarity_threshold}% threshold)"
+        
+#         # Prepare response
+#         response = {
+#             "user_id": user_id,
+#             "user_name": user_name,
+#             "user_email": user_doc.get("email", ""),
+#             "comparison_result": comparison_result,
+#             "settings": {
+#                 "model": model,
+#                 "detector": detector,
+#                 "similarity_threshold": similarity_threshold
+#             },
+#             "message": message
+#         }
+        
+#         logger.info(f"Comparison completed for user {user_name}: {comparison_result['is_match']} ({comparison_result['similarity_percentage']}%)")
+#         return response
+        
+#     except HTTPException:
+#         raise
+#     except Exception as e:
+#         logger.error(f"Unexpected error in face comparison: {e}")
+#         raise HTTPException(status_code=500, detail="Internal server error during face comparison")
+#     finally:
+#         # Clean up temporary files
+#         for temp_file in temp_files:
+#             try:
+#                 if os.path.exists(temp_file):
+#                     os.unlink(temp_file)
+#             except Exception as e:
+#                 logger.warning(f"Failed to delete temporary file {temp_file}: {e}")
+
+
+from fastapi import FastAPI, File, UploadFile, HTTPException, Form
+from motor.motor_asyncio import AsyncIOMotorClient
+from bson import ObjectId
+from deepface import DeepFace
+import cv2
+import numpy as np
+from PIL import Image
+import io
+import requests
+import tempfile
+import os
+from typing import Optional
+import logging
+
+from fastapi import APIRouter
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-load_dotenv()
-
-MONGO_URI = os.getenv("MONGO_URI")
-
-# Face comparison service instance
-face_service = FaceComparisonService(MONGO_URI)
-
-# Router
 face_router = APIRouter(prefix="/face", tags=["Face Comparison"])
 
-# ============================================================================
-# FACE COMPARISON ROUTES
-# ============================================================================
+# MongoDB configuration
+MONGODB_URL = "mongodb+srv://root:root@cluster0.p4blxwp.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0"
+DATABASE_NAME = "ProctorLockExamNext"
+COLLECTION_NAME = "users"
 
-@face_router.post("/compare-faces", response_model=FaceComparisonResponse, tags=["Face Comparison - Main"])
+# Global variables for database
+mongo_client = None
+database = None
+collection = None
+
+@face_router.on_event("startup")
+async def startup_db_client():
+    """Initialize MongoDB connection on startup"""
+    global mongo_client, database, collection
+    try:
+        mongo_client = AsyncIOMotorClient(MONGODB_URL)
+        database = mongo_client[DATABASE_NAME]
+        collection = database[COLLECTION_NAME]
+        logger.info("Connected to MongoDB successfully")
+    except Exception as e:
+        logger.error(f"Failed to connect to MongoDB: {e}")
+        raise
+
+@face_router.on_event("shutdown")
+async def shutdown_db_client():
+    """Close MongoDB connection on shutdown"""
+    global mongo_client
+    if mongo_client:
+        mongo_client.close()
+        logger.info("Disconnected from MongoDB")
+
+def download_image_from_url(image_url: str) -> np.ndarray:
+    """Download and process image from URL"""
+    try:
+        # Download image from URL
+        response = requests.get(image_url, timeout=30)
+        response.raise_for_status()
+        
+        # Convert to PIL Image
+        pil_image = Image.open(io.BytesIO(response.content))
+        
+        # Convert to RGB if not already
+        if pil_image.mode != 'RGB':
+            pil_image = pil_image.convert('RGB')
+        
+        # Convert to numpy array
+        image_array = np.array(pil_image)
+        
+        return image_array
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Error downloading image from URL: {e}")
+        raise HTTPException(status_code=400, detail="Failed to download image from URL")
+    except Exception as e:
+        logger.error(f"Error processing downloaded image: {e}")
+        raise HTTPException(status_code=400, detail="Invalid image format from URL")
+
+def process_uploaded_image(image_file: UploadFile) -> np.ndarray:
+    """Process uploaded image file"""
+    try:
+        # Read image file
+        image_bytes = image_file.file.read()
+        
+        # Convert to PIL Image
+        pil_image = Image.open(io.BytesIO(image_bytes))
+        
+        # Convert to RGB if not already
+        if pil_image.mode != 'RGB':
+            pil_image = pil_image.convert('RGB')
+        
+        # Convert to numpy array
+        image_array = np.array(pil_image)
+        
+        return image_array
+    except Exception as e:
+        logger.error(f"Error processing uploaded image: {e}")
+        raise HTTPException(status_code=400, detail="Invalid image file format")
+
+def save_temp_image(image_array: np.ndarray) -> str:
+    """Save numpy array as temporary image file"""
+    try:
+        temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.jpg')
+        pil_image = Image.fromarray(image_array.astype(np.uint8))
+        pil_image.save(temp_file.name, 'JPEG')
+        temp_file.close()
+        return temp_file.name
+    except Exception as e:
+        logger.error(f"Error saving temporary image: {e}")
+        raise HTTPException(status_code=500, detail="Error processing image")
+
+def compare_faces_deepface(img1_path: str, img2_path: str, model_name: str = 'VGG-Face', similarity_threshold: float = 70.0) -> dict:
+    """Compare faces using DeepFace with custom similarity threshold"""
+    try:
+        # Verify faces exist and compare
+        result = DeepFace.verify(
+            img1_path=img1_path,
+            img2_path=img2_path,
+            model_name=model_name,
+            detector_backend='opencv',
+            enforce_detection=True
+        )
+        
+        # Calculate similarity percentage (DeepFace returns distance, lower = more similar)
+        distance = result["distance"]
+        threshold = result["threshold"]
+        
+        # Convert distance to similarity percentage (0-100%)
+        # The calculation varies by model, but generally: similarity = (1 - distance) * 100
+        if model_name in ['VGG-Face', 'Facenet', 'ArcFace']:
+            # For these models, distance is typically 0-1, where 0 = identical
+            similarity_percentage = max(0, (1 - distance) * 100)
+        else:
+            # For other models, use threshold-based calculation
+            if distance <= threshold:
+                similarity_percentage = ((threshold - distance) / threshold) * 100
+            else:
+                similarity_percentage = max(0, (1 - (distance / threshold)) * 50)
+        
+        # Apply custom threshold - only match if similarity > 80%
+        is_match = similarity_percentage >= similarity_threshold
+        
+        return {
+            "is_match": bool(is_match),
+            "similarity_percentage": round(float(similarity_percentage), 2),
+            "distance": round(float(distance), 4),
+            "threshold": round(float(threshold), 4),
+            "custom_threshold": similarity_threshold,
+            "model_used": model_name,
+            "deepface_verified": bool(result["verified"])  # Original DeepFace result
+        }
+    except ValueError as e:
+        if "Face could not be detected" in str(e):
+            raise HTTPException(status_code=400, detail="No face detected in one or both images")
+        else:
+            logger.error(f"DeepFace verification error: {e}")
+            raise HTTPException(status_code=400, detail=f"Face verification failed: {str(e)}")
+    except Exception as e:
+        logger.error(f"DeepFace comparison error: {e}")
+        raise HTTPException(status_code=500, detail="Face comparison failed")
+
+@face_router.post("/compare-faces")
 async def compare_faces_route(
-    user_id: str = Form(..., description="ObjectId of the user in MongoDB (as string)"),
-    uploaded_image: UploadFile = File(..., description="Image file to compare"),
-    model: str = Form("VGG-Face", description="Face recognition model (VGG-Face, Facenet, OpenFace, DeepFace, DeepID, ArcFace, Dlib)"),
-    detector: str = Form("opencv", description="Face detector backend (opencv, ssd, dlib, mtcnn, retinaface)"),
-    similarity_threshold: float = Form(70.0, description="Minimum similarity percentage for match (default: 70.0)")
+    user_id: str = Form(...),
+    uploaded_image: UploadFile = File(...),
+    model: str = Form("VGG-Face"),
+    detector: str = Form("opencv"),
+    similarity_threshold: float = Form(70.0)
 ):
     """
     Compare uploaded image with user's photo from MongoDB using DeepFace
     
-    **Parameters:**
-    - `user_id`: ObjectId of the user in MongoDB (as string)
-    - `uploaded_image`: Image file to compare
-    - `model`: Face recognition model (VGG-Face, Facenet, OpenFace, DeepFace, DeepID, ArcFace, Dlib)
-    - `detector`: Face detector backend (opencv, ssd, dlib, mtcnn, retinaface)
-    - `similarity_threshold`: Minimum similarity percentage for match (default: 70.0)
+    Args:
+        user_id: ObjectId of the user in MongoDB (as string)
+        uploaded_image: Image file to compare
+        model: Face recognition model (VGG-Face, Facenet, OpenFace, DeepFace, DeepID, ArcFace, Dlib)
+        detector: Face detector backend (opencv, ssd, dlib, mtcnn, retinaface)
+        similarity_threshold: Minimum similarity percentage for match (default: 80.0)
     
-    **Example Request:**
-    ```
-    POST /face/compare-faces
-    Content-Type: multipart/form-data
-    
-    user_id: "507f1f77bcf86cd799439011"
-    uploaded_image: [image file]
-    model: "VGG-Face"
-    detector: "opencv"
-    similarity_threshold: 80.0
-    ```
-    
-    **Example Response:**
-    ```json
-    {
-        "user_id": "507f1f77bcf86cd799439011",
-        "user_name": "John Doe",
-        "user_email": "john@example.com",
-        "comparison_result": {
-            "is_match": true,
-            "similarity_percentage": 85.5,
-            "distance": 0.145,
-            "threshold": 0.25,
-            "custom_threshold": 80.0,
-            "model_used": "VGG-Face",
-            "deepface_verified": true
-        },
-        "settings": {
-            "model": "VGG-Face",
-            "detector": "opencv",
-            "similarity_threshold": 80.0
-        },
-        "message": "Same person detected - 85.5% similarity"
-    }
-    ```
+    Returns:
+        Comparison result with match status and similarity percentage
     """
     temp_files = []
     
     try:
+        # Validate similarity threshold
+        if not 0.0 <= similarity_threshold <= 100.0:
+            similarity_threshold = 70.0
+        
+        # Validate model and detector choices
+        valid_models = ['VGG-Face', 'Facenet', 'OpenFace', 'DeepFace', 'DeepID', 'ArcFace', 'Dlib']
+        valid_detectors = ['opencv', 'ssd', 'dlib', 'mtcnn', 'retinaface']
+        
+        if model not in valid_models:
+            model = 'VGG-Face'
+        if detector not in valid_detectors:
+            detector = 'opencv'
+        
         # Validate uploaded file
         if not uploaded_image.content_type.startswith('image/'):
             raise HTTPException(status_code=400, detail="Uploaded file must be an image")
         
-        # Validate and normalize parameters
-        validated_params = face_service.validate_comparison_parameters(
-            model, detector, similarity_threshold
-        )
+        # Convert string ID to ObjectId
+        try:
+            object_id = ObjectId(user_id)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid user ID format")
         
-        # Get user information from database
-        user_info = await face_service.get_user_info(user_id)
-        logger.info(f"Processing images for user: {user_info.user_name} (ID: {user_id})")
+        # Get user from MongoDB
+        user_doc = await collection.find_one({"_id": object_id})
+        if not user_doc:
+            raise HTTPException(status_code=404, detail="User not found")
+        
+        # Get user's photo URL from database
+        if "photo_url" not in user_doc or not user_doc["photo_url"]:
+            raise HTTPException(status_code=404, detail="User photo URL not found in database")
+        
+        user_photo_url = user_doc["photo_url"]
+        user_name = user_doc.get("name", "Unknown")
         
         # Process both images
+        logger.info(f"Processing images for user: {user_name} (ID: {user_id})")
+        
         # Download and save database image as temporary file
-        db_image = face_service.download_image_from_url(user_info.photo_url)
-        db_temp_path = face_service.save_temp_image(db_image)
+        db_image = download_image_from_url(user_photo_url)
+        db_temp_path = save_temp_image(db_image)
         temp_files.append(db_temp_path)
         
         # Process and save uploaded image as temporary file
-        uploaded_image_bytes = uploaded_image.file.read()
-        uploaded_image_array = face_service.process_uploaded_image(uploaded_image_bytes)
-        uploaded_temp_path = face_service.save_temp_image(uploaded_image_array)
+        uploaded_image_array = process_uploaded_image(uploaded_image)
+        uploaded_temp_path = save_temp_image(uploaded_image_array)
         temp_files.append(uploaded_temp_path)
         
-        # Create DeepFace configuration
-        config = DeepFaceComparisonConfig(
-            model_name=validated_params["model"],
-            detector_backend=validated_params["detector"],
-            similarity_threshold=validated_params["similarity_threshold"]
-        )
-        
         # Compare faces using DeepFace with custom threshold
-        logger.info(f"Comparing faces using DeepFace with {validated_params['similarity_threshold']}% threshold...")
-        comparison_result = face_service.compare_faces_deepface(
+        logger.info(f"Comparing faces using DeepFace with {similarity_threshold}% threshold...")
+        comparison_result = compare_faces_deepface(
             db_temp_path, 
             uploaded_temp_path, 
-            config
+            model_name=model,
+            similarity_threshold=similarity_threshold
         )
         
-        # Generate user-friendly message
-        message = face_service.generate_comparison_message(
-            comparison_result.is_match,
-            comparison_result.similarity_percentage,
-            validated_params["similarity_threshold"]
-        )
-        
-        # Create settings object
-        settings = FaceComparisonSettings(
-            model=validated_params["model"],
-            detector=validated_params["detector"],
-            similarity_threshold=validated_params["similarity_threshold"]
-        )
+        # Enhanced message based on similarity percentage
+        if comparison_result["is_match"]:
+            message = f"Same person detected - {comparison_result['similarity_percentage']}% similarity"
+        else:
+            message = f"Different person detected - {comparison_result['similarity_percentage']}% similarity (below {similarity_threshold}% threshold)"
         
         # Prepare response
-        response = FaceComparisonResponse(
-            user_id=user_id,
-            user_name=user_info.user_name,
-            user_email=user_info.user_email,
-            comparison_result=comparison_result,
-            settings=settings,
-            message=message
-        )
+        response = {
+            "user_id": user_id,
+            "user_name": user_name,
+            "user_email": user_doc.get("email", ""),
+            "comparison_result": comparison_result,
+            "settings": {
+                "model": model,
+                "detector": detector,
+                "similarity_threshold": similarity_threshold
+            },
+            "message": message
+        }
         
-        logger.info(f"Comparison completed for user {user_info.user_name}: {comparison_result.is_match} ({comparison_result.similarity_percentage}%)")
+        logger.info(f"Comparison completed for user {user_name}: {comparison_result['is_match']} ({comparison_result['similarity_percentage']}%)")
         return response
         
     except HTTPException:
@@ -160,66 +429,9 @@ async def compare_faces_route(
         raise HTTPException(status_code=500, detail="Internal server error during face comparison")
     finally:
         # Clean up temporary files
-        face_service.cleanup_temp_files(temp_files)
-
-
-@face_router.get("/health", tags=["Face Comparison - System"])
-async def face_health_check():
-    """
-    Health check endpoint for face comparison service
-    
-    **Example Response:**
-    ```json
-    {
-        "status": "healthy",
-        "service": "face-comparison",
-        "database": "connected",
-        "timestamp": "2024-01-01T12:00:00Z"
-    }
-    ```
-    """
-    try:
-        # Test database connection
-        await face_service.client.admin.command('ping')
-        return {
-            "status": "healthy",
-            "service": "face-comparison",
-            "database": "connected",
-            "timestamp": "2024-01-01T12:00:00Z"
-        }
-    except Exception as e:
-        logger.error(f"Health check failed: {e}")
-        raise HTTPException(status_code=503, detail="Service unhealthy")
-
-
-@face_router.get("/models", tags=["Face Comparison - Configuration"])
-async def get_available_models():
-    """
-    Get available face recognition models and detectors
-    
-    **Example Response:**
-    ```json
-    {
-        "models": [
-            "VGG-Face",
-            "Facenet", 
-            "OpenFace",
-            "DeepFace",
-            "DeepID",
-            "ArcFace",
-            "Dlib"
-        ],
-        "detectors": [
-            "opencv",
-            "ssd",
-            "dlib", 
-            "mtcnn",
-            "retinaface"
-        ]
-    }
-    ```
-    """
-    return {
-        "models": ['VGG-Face', 'Facenet', 'OpenFace', 'DeepFace', 'DeepID', 'ArcFace', 'Dlib'],
-        "detectors": ['opencv', 'ssd', 'dlib', 'mtcnn', 'retinaface']
-    } 
+        for temp_file in temp_files:
+            try:
+                if os.path.exists(temp_file):
+                    os.unlink(temp_file)
+            except Exception as e:
+                logger.warning(f"Failed to delete temporary file {temp_file}: {e}")

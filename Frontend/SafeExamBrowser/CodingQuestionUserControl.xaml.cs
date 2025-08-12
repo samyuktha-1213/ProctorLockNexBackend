@@ -209,6 +209,9 @@ namespace SafeExamBrowser
                 
                 Console.WriteLine($"LoadQuestion: Question {CurrentQuestionIndex + 1} of {TotalQuestions}, IsLastQuestion: {IsLastQuestion}");
                 
+                // Update question details text
+                UpdateQuestionDetailsText();
+                
                 // Update submit button text based on question position
                 UpdateSubmitButtonText();
                 
@@ -832,6 +835,21 @@ namespace SafeExamBrowser
                 {
                     submitCodeButton.Content = "Submit";
                     submitCodeButton.ToolTip = "Save current code and continue to next question";
+                }
+            }
+        }
+
+        private void UpdateQuestionDetailsText()
+        {
+            if (questionDetailsTextBlock != null)
+            {
+                if (CurrentQuestionIndex >= 0 && TotalQuestions > 0)
+                {
+                    questionDetailsTextBlock.Text = $"Question Details: Question {CurrentQuestionIndex + 1} of {TotalQuestions}";
+                }
+                else
+                {
+                    questionDetailsTextBlock.Text = "Question Details";
                 }
             }
         }

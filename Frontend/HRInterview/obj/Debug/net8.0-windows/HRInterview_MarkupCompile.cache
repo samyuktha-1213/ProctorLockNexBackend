@@ -1,20 +1,20 @@
 ﻿HRInterview
-1.0.0.0
+
 
 winexe
 C#
 .cs
-c:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\HRInterview\obj\Debug\net8.0-windows\
+C:\Users\Nithish Pathi\Desktop\porco\ProctorLockExamNex\Frontend\HRInterview\obj\Debug\net8.0-windows\
 HRInterview
 none
 false
-TRACE;DEBUG;NET;NET8_0;NETCOREAPP;WINDOWS;WINDOWS7_0;NET5_0_OR_GREATER;NET6_0_OR_GREATER;NET7_0_OR_GREATER;NET8_0_OR_GREATER;NETCOREAPP3_0_OR_GREATER;NETCOREAPP3_1_OR_GREATER;WINDOWS7_0_OR_GREATER
-c:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\HRInterview\App.xaml
+TRACE;DEBUG;NET;NET8_0;NETCOREAPP
+C:\Users\Nithish Pathi\Desktop\porco\ProctorLockExamNex\Frontend\HRInterview\App.xaml
 5681317849
 
-17649530474
-254-1444337664
+151185333236
+2541142129228
 CameraCaptureWindow.xaml;HRInterviewBreakPage.xaml;InstructionPage.xaml;InterviewPage.xaml;MainWindow.xaml;
 
-True
+False
 

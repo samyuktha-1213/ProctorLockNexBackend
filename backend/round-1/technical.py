@@ -15,7 +15,7 @@ import random
 import math
 import aiohttp
 from datetime import datetime
-from technical_functions import parse_docx_and_upload_images, upload_image_to_supabase
+from technical_functions import parse_docx_and_upload_images, parse_docx_and_upload_images_relationship_based, upload_image_to_supabase
 from Auth.auth_service import AuthService
  
 load_dotenv()
@@ -288,21 +288,17 @@ async def upload_docx(file: UploadFile = File(...)):
     if not file.filename or not file.filename.endswith(".docx"):
         raise HTTPException(status_code=400, detail="Only .docx files are supported.")
    
-    # Save the uploaded .docx temporarily
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".docx") as tmp:
-        tmp.write(await file.read())
-        tmp_path = tmp.name
- 
-    # Process the file
-    questions = await parse_docx_and_upload_images(tmp_path)
+    # Read file bytes directly
+    file_bytes = await file.read()
+    
+    # Process the file using the superior relationship-based approach (most accurate)
+    questions = await parse_docx_and_upload_images_relationship_based(file_bytes)
  
     # Save each question to MongoDB
     inserted_ids = []
     for q in questions:
         result = await collection.insert_one(q)
         inserted_ids.append(str(result.inserted_id))
- 
-    os.remove(tmp_path)
    
     # Debug information
     debug_info = []
@@ -322,6 +318,43 @@ async def upload_docx(file: UploadFile = File(...)):
         "ids": inserted_ids,
         "debug_info": debug_info
     }
+
+@technical.post("/technical/test_upload", tags=["Technical - Testing"])
+async def test_upload_approach(file: UploadFile = File(...)):
+    """
+    Test endpoint to verify the new image upload approach works correctly.
+    This doesn't save to database, just tests the parsing and upload logic.
+    """
+    if not file.filename or not file.filename.endswith(".docx"):
+        raise HTTPException(status_code=400, detail="Only .docx files are supported.")
+    
+    try:
+        # Test the relationship-based approach
+        file_bytes = await file.read()
+        questions = await parse_docx_and_upload_images_relationship_based(file_bytes)
+        
+        # Count images
+        total_images = 0
+        for q in questions:
+            if q.get("question_img"):
+                total_images += 1
+            for option_data in q.get("options", {}).values():
+                if option_data.get("img_url"):
+                    total_images += 1
+        
+        result = {
+            "success": True,
+            "questions_count": len(questions),
+            "actual_images": total_images,
+            "questions": questions
+        }
+        
+        return {
+            "message": "Test completed",
+            "result": result
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Test failed: {str(e)}")
  
 @technical.post("/technical/upload_single_question", response_model=TechnicalQuestionModel, tags=["Technical - Question Upload"])
 async def upload_single_question(question: dict = Body(...)):

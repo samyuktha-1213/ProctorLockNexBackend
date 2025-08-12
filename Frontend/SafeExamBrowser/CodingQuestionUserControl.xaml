@@ -133,7 +133,8 @@
                     BorderThickness="0,0,0,1" 
                     Height="55"
                     Padding="10">
-                <TextBlock Text="Question Details"
+                <TextBlock x:Name="questionDetailsTextBlock"
+                          Text="Question Details"
                           FontSize="14"
                           VerticalAlignment="Center"
                           Margin="5"/>

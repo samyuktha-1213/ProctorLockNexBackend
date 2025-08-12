@@ -4,16 +4,16 @@
 winexe
 C#
 .cs
-c:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\SafeExamBrowser\obj\Debug\net8.0-windows10.0.19041.0\win-x64\
+C:\Users\gnc99.LAPTOP-2H4BKH7H\OneDrive\Desktop\ProctorLockExamNex\Frontend\SafeExamBrowser\obj\Debug\net8.0-windows10.0.19041.0\win-x64\
 SafeExamBrowser
 none
 false
-TRACE;DEBUG;NET;NET8_0;NETCOREAPP;WINDOWS;WINDOWS10_0_19041_0;NET5_0_OR_GREATER;NET6_0_OR_GREATER;NET7_0_OR_GREATER;NET8_0_OR_GREATER;NETCOREAPP3_0_OR_GREATER;NETCOREAPP3_1_OR_GREATER;WINDOWS10_0_19041_0_OR_GREATER;WINDOWS10_0_18362_0_OR_GREATER;WINDOWS10_0_17763_0_OR_GREATER;WINDOWS8_0_OR_GREATER;WINDOWS7_0_OR_GREATER
-c:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\SafeExamBrowser\App.xaml
+TRACE;DEBUG;NET;NET8_0;NETCOREAPP
+C:\Users\gnc99.LAPTOP-2H4BKH7H\OneDrive\Desktop\ProctorLockExamNex\Frontend\SafeExamBrowser\App.xaml
 9-1987901309
 
-33-2119845186
-275-500187348
+33-4758666
+2751096454562
 BreakTimePage.xaml;CameraCaptureWindow.xaml;CodingQuestionUserControl.xaml;Dialogs\CustomDialog.xaml;ExamPage.xaml;InstructionPage.xaml;MainWindow.xaml;NewWindow.xaml;WelcomePage.xaml;
 
 False

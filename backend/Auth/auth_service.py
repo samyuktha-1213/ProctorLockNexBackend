@@ -386,17 +386,6 @@ class AuthService:
             coding_passed = round_1.get("coding_status") == "pass"
             round1_overall_status = round_1.get("status_overall")
             
-            # Debug logging
-            print(f"=== DEBUG: Round 1 Status for user {user_id} ===")
-            print(f"aptitude_status: {aptitude_status}")
-            print(f"aptitude_passed: {aptitude_passed}")
-            print(f"technical_status: {technical_status}")
-            print(f"technical_passed: {technical_passed}")
-            print(f"coding_status: {coding_status}")
-            print(f"coding_passed: {coding_passed}")
-            print(f"round1_overall_status: {round1_overall_status}")
-            print(f"=== END DEBUG ===")
-            
             # Round 2 status tracking
             round2_assigned = round_2.get("assigned", False)
             round2_slot_id = round_2.get("slot_id")
@@ -461,10 +450,6 @@ class AuthService:
                 next_action = "complete_coding"
                 progress_percentage = 45
             elif coding_passed and round1_overall_status == "pass":
-                print(f"=== DEBUG: Round 1 completion condition met ===")
-                print(f"coding_passed: {coding_passed}")
-                print(f"round1_overall_status: {round1_overall_status}")
-                print(f"Setting current_round to 2")
                 current_round = 2
                 current_section = "round1_completed"
                 next_action = "wait_for_round2_assignment"
@@ -472,51 +457,47 @@ class AuthService:
                 
                 # Check Round 2 status
                 if round2_assigned:
-                    print(f"Round 2 is assigned, checking technical interview status")
                     if technical_interview_status == "not_started":
-                        print(f"Technical interview not started, setting next_action to start_technical_interview")
                         current_section = "technical_interview"
                         next_action = "start_technical_interview"
                         progress_percentage = 65
-                else:
-                    print(f"Round 2 not assigned yet, but Round 1 is completed")
-                    # Even if Round 2 is not assigned, if Round 1 is completed, user should be redirected
-                    next_action = "round1_completed_redirect_to_technical"
-            elif technical_interview_status == "ongoing":
-                current_section = "technical_interview"
-                next_action = "complete_technical_interview"
-                progress_percentage = 75
-            elif technical_interview_status == "completed" and not technical_interview_passed:
-                current_section = "technical_interview"
-                next_action = "retake_technical_interview"
-                progress_percentage = 75
-                overall_status = "failed_section"
-            elif technical_interview_passed:
-                current_round = 3
-                current_section = "round2_completed"
-                next_action = "start_hr_interview"
-                progress_percentage = 85
-                
-                # Check Round 3 status
-                if hr_interview_status == "not_started":
-                    current_section = "hr_interview"
-                    next_action = "start_hr_interview"
-                    progress_percentage = 85
-                elif hr_interview_status == "ongoing":
-                    current_section = "hr_interview"
-                    next_action = "complete_hr_interview"
-                    progress_percentage = 95
-                elif hr_interview_status == "completed":
-                    if hr_interview_passed:
-                        current_section = "all_completed"
-                        next_action = "process_completed"
-                        progress_percentage = 100
-                        overall_status = "completed"
-                    else:
-                        current_section = "hr_interview"
-                        next_action = "retake_hr_interview"
-                        progress_percentage = 95
+                    elif technical_interview_status == "ongoing":
+                        current_section = "technical_interview"
+                        next_action = "complete_technical_interview"
+                        progress_percentage = 75
+                    elif technical_interview_status == "completed" and not technical_interview_passed:
+                        current_section = "technical_interview"
+                        next_action = "retake_technical_interview"
+                        progress_percentage = 75
                         overall_status = "failed_section"
+                    elif technical_interview_passed:
+                        current_round = 3
+                        current_section = "round2_completed"
+                        next_action = "start_hr_interview"
+                        progress_percentage = 85
+                        
+                        # Check Round 3 status
+                        if hr_interview_status == "not_started":
+                            current_section = "hr_interview"
+                            next_action = "start_hr_interview"
+                            progress_percentage = 85
+                        elif hr_interview_status == "ongoing":
+                            current_section = "hr_interview"
+                            next_action = "complete_hr_interview"
+                            progress_percentage = 95
+                        elif hr_interview_status == "completed":
+                            if hr_interview_passed:
+                                current_section = "all_completed"
+                                next_action = "process_completed"
+                                progress_percentage = 100
+                                overall_status = "completed"
+                            else:
+                                current_section = "hr_interview"
+                                next_action = "retake_hr_interview"
+                                progress_percentage = 95
+                                overall_status = "failed_section"
+                else:
+                    next_action = "wait_for_round2_assignment"
             
             # Prepare detailed status response
             status_response = {
@@ -571,13 +552,6 @@ class AuthService:
                     "requirements": self._get_requirements(next_action)
                 }
             }
-            
-            print(f"=== DEBUG: Final status response ===")
-            print(f"current_round: {current_round}")
-            print(f"current_section: {current_section}")
-            print(f"next_action: {next_action}")
-            print(f"round_1.status: {round1_overall_status}")
-            print(f"=== END DEBUG ===")
             
             return status_response
             

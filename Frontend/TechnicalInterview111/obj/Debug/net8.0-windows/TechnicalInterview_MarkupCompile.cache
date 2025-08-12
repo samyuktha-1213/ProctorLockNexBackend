@@ -4,17 +4,17 @@
 winexe
 C#
 .cs
-C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\TechnicalInterview111\obj\Debug\net8.0-windows\
+C:\Users\Nithish Pathi\Desktop\porco\ProctorLockExamNex\Frontend\TechnicalInterview111\obj\Debug\net8.0-windows\
 TechnicalInterview
 none
 false
 TRACE;DEBUG;NET;NET8_0;NETCOREAPP
-C:\Users\Anshu Konda\OneDrive - Nexnora Technologies Private Limited\Documents\AnshuProc\ProctorLockExamNex\Frontend\TechnicalInterview111\App.xaml
-9-1413030438
+C:\Users\Nithish Pathi\Desktop\porco\ProctorLockExamNex\Frontend\TechnicalInterview111\App.xaml
+955483812
 
-23-840237804
-255-1405038278
-BreakPage.xaml;CameraCaptureWindow.xaml;CompletionPage.xaml;InstructionPage.xaml;InterviewPage.xaml;MainWindow.xaml;TechnicalInterviewBreakPage.xaml;TestBackendConnection.xaml;VoiceClarityCheckPage.xaml;
+23619900871
+255-1371848182
+CameraCaptureWindow.xaml;InstructionPage.xaml;InterviewPage.xaml;MainWindow.xaml;TechnicalInterviewBreakPage.xaml;TechnicalInterviewInstructionWindow.xaml;TestBackendConnection.xaml;VoiceCheckWindow.xaml;VoiceClarityCheckPage.xaml;
 
 False
 

@@ -240,7 +240,7 @@
             </Grid>
 
             <!-- Coding Question Navigation and Content -->
-            <Grid x:Name="codingSectionContainer" Grid.Column="0" Visibility="Collapsed">
+            <Grid x:Name="codingSectionContainer" Grid.Column="0" Grid.ColumnSpan="3" Visibility="Collapsed">
                  <Grid.RowDefinitions>
                      <RowDefinition Height="Auto"/>
                      <RowDefinition Height="*"/>
@@ -320,15 +320,34 @@
                                                                              Click="QuestionButton_Click"
                                                                              Background="{Binding Status, Converter={StaticResource QuestionStatusToBrushConverter}}"
                                                                              Foreground="Black"
-                                                                             BorderThickness="1"
-                                                                             BorderBrush="#B0BEC5"
+                                                                             BorderThickness="2"
                                                                              FontWeight="Bold"
                                                                              ToolTip="{Binding Status}">
-                                                                         <Button.Resources>
-                                                                             <Style TargetType="Border">
-                                                                                 <Setter Property="CornerRadius" Value="4"/>
+                                                                         <Button.Style>
+                                                                             <Style TargetType="Button">
+                                                                                 <Setter Property="BorderBrush" Value="#B0BEC5"/>
+                                                                                 <Setter Property="Template">
+                                                                                     <Setter.Value>
+                                                                                         <ControlTemplate TargetType="Button">
+                                                                                             <Border x:Name="border"
+                                                                                                     Background="{TemplateBinding Background}"
+                                                                                                     BorderBrush="{TemplateBinding BorderBrush}"
+                                                                                                     BorderThickness="{TemplateBinding BorderThickness}"
+                                                                                                     CornerRadius="4">
+                                                                                                 <ContentPresenter HorizontalAlignment="Center" 
+                                                                                                                 VerticalAlignment="Center"/>
+                                                                                             </Border>
+                                                                                         </ControlTemplate>
+                                                                                     </Setter.Value>
+                                                                                 </Setter>
+                                                                                 <Style.Triggers>
+                                                                                     <DataTrigger Binding="{Binding IsCurrentQuestion}" Value="True">
+                                                                                         <Setter Property="BorderBrush" Value="#2196F3"/>
+                                                                                         <Setter Property="BorderThickness" Value="3"/>
+                                                                                     </DataTrigger>
+                                                                                 </Style.Triggers>
                                                                              </Style>
-                                                                         </Button.Resources>
+                                                                         </Button.Style>
                                                                      </Button>
                                                                      <Path Data="M 0,0 L 16,0 L 0,16 Z"
                                                                            Fill="#8e24aa"
@@ -366,12 +385,22 @@
                             <TextBlock Text="NOT Answered" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
-                            <Rectangle Width="18" Height="18" Fill="#388E3C" Margin="0,0,8,0"/>
+                            <Rectangle Width="18" Height="18" Fill="#4CAF50" Margin="0,0,8,0"/>
                             <TextBlock Text="Answered" VerticalAlignment="Center"/>
                         </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                            <Grid Width="18" Height="18" Margin="0,0,8,0">
+                                <Rectangle Fill="#D32F2F"/>
+                                <Path Data="M 0,0 L 16,0 L 0,16 Z" Fill="#8e24aa" Width="16" Height="16" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2"/>
+                            </Grid>
+                            <TextBlock Text="Flagged (Not Answered)" VerticalAlignment="Center"/>
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal">
-                            <Rectangle Width="18" Height="18" Fill="#8e24aa" Margin="0,0,8,0"/>
-                            <TextBlock Text="Marked For Review" VerticalAlignment="Center"/>
+                            <Grid Width="18" Height="18" Margin="0,0,8,0">
+                                <Rectangle Fill="#4CAF50"/>
+                                <Path Data="M 0,0 L 16,0 L 0,16 Z" Fill="#8e24aa" Width="16" Height="16" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2"/>
+                            </Grid>
+                            <TextBlock Text="Flagged (Answered)" VerticalAlignment="Center"/>
                         </StackPanel>
                     </StackPanel>
                 </Grid>
@@ -528,7 +557,7 @@
                                                 <Storyboard x:Key="FadeIn">
                                                     <ColorAnimation Storyboard.TargetName="border" 
                                                                   Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)"
-                                                                  To="#388E3C" Duration="0:0:0.2"/>
+                                                                  To="#4CAF50" Duration="0:0:0.2"/>
                                                 </Storyboard>
                                                 <Storyboard x:Key="FadeOut">
                                                     <ColorAnimation Storyboard.TargetName="border" 

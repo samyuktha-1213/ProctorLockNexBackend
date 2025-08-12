@@ -512,6 +512,40 @@ namespace SafeExamBrowser
                 {
                     Console.WriteLine($"TestSaveAnswerManually: Successfully saved answer '{selectedOption}' for question {currentQuestionIndex + 1} in section {currentSection}");
                     
+                    // Update sidebar status for current question before navigating
+                    Console.WriteLine($"🔵 TestSaveAnswerManually: Updating sidebar status for current question {currentQuestionIndex + 1}");
+                    bool isAnswered = false;
+                    if (currentSection == 1 && currentQuestionIndex < aptitudeUserAnswers.Count)
+                    {
+                        isAnswered = aptitudeUserAnswers[currentQuestionIndex] != -1;
+                        Console.WriteLine($"   Aptitude question {currentQuestionIndex + 1}: answer value = {aptitudeUserAnswers[currentQuestionIndex]}, isAnswered = {isAnswered}");
+                    }
+                    else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
+                    {
+                        isAnswered = technicalUserAnswers[currentQuestionIndex] != -1;
+                        Console.WriteLine($"   Technical question {currentQuestionIndex + 1}: answer value = {technicalUserAnswers[currentQuestionIndex]}, isAnswered = {isAnswered}");
+                    }
+                    
+                    QuestionStatus status = isAnswered ? QuestionStatus.Answered : QuestionStatus.NotAnswered;
+                    // Use section-relative question number (1-based)
+                    int sectionQuestionNumber = currentQuestionIndex + 1;
+                    Console.WriteLine($"   Final status for question {sectionQuestionNumber}: {status}");
+                    
+                    // Get the current flag state to preserve it
+                    bool preserveFlagState = false;
+                    if (Sections != null && Sections.Count >= currentSection)
+                    {
+                        var section = Sections[currentSection - 1];
+                        if (section.Questions != null && currentQuestionIndex < section.Questions.Count)
+                        {
+                            preserveFlagState = section.Questions[currentQuestionIndex].IsMarkedForReview;
+                            Console.WriteLine($"   Preserving flag state: {preserveFlagState}");
+                        }
+                    }
+                    
+                    UpdateSidebarQuestionStatus(sectionQuestionNumber, status, preserveFlagState);
+                    Console.WriteLine($"🔵 TestSaveAnswerManually: Updated question {sectionQuestionNumber} status to {status}, flag preserved: {preserveFlagState}");
+                    
                     // Navigate to next question after successful save
                     if (currentQuestionIndex < currentQuestions.Count - 1)
                     {
@@ -2103,6 +2137,10 @@ namespace SafeExamBrowser
                     mcqQuestionContent.Visibility = Visibility.Visible;
                     codingSectionContainer.Visibility = Visibility.Collapsed;
                     
+                    // Show sidebar for aptitude section
+                    questionSidebar.Visibility = Visibility.Visible;
+                    sidebarToggleButton.Visibility = Visibility.Visible;
+                    
                     // Update question text
                     questionText.Text = question.Text;
                     
@@ -2154,6 +2192,10 @@ namespace SafeExamBrowser
                     // Show MCQ content, hide coding content
                     mcqQuestionContent.Visibility = Visibility.Visible;
                     codingSectionContainer.Visibility = Visibility.Collapsed;
+                    
+                    // Show sidebar for technical section
+                    questionSidebar.Visibility = Visibility.Visible;
+                    sidebarToggleButton.Visibility = Visibility.Visible;
                     
                     // Update question text
                     questionText.Text = question.Text;
@@ -2207,13 +2249,18 @@ namespace SafeExamBrowser
                     mcqQuestionContent.Visibility = Visibility.Collapsed;
                     codingSectionContainer.Visibility = Visibility.Visible;
                     
+                    // Hide sidebar for coding section
+                    questionSidebar.Visibility = Visibility.Collapsed;
+                    sidebarToggleButton.Visibility = Visibility.Collapsed;
+                    
                     // Update question number
                     UpdateQuestionNumberText();
                     
                     // Load the question into the CodingQuestionUserControl
                     // Preserve code only if this question has been visited before
                     bool preserveCode = visitedCodingQuestions.Contains(currentQuestionIndex);
-                    await codingQuestionContent.LoadQuestion(question, preserveCode: preserveCode);
+                    await codingQuestionContent.LoadQuestion(question, preserveCode: preserveCode, 
+                        questionIndex: currentQuestionIndex, totalQuestions: codingQuestions.Count);
                     
                     // Mark this question as visited
                     visitedCodingQuestions.Add(currentQuestionIndex);
@@ -2225,12 +2272,11 @@ namespace SafeExamBrowser
                     Console.WriteLine($"DisplayCurrentQuestionAsync: No questions available for section {currentSection}, index {currentQuestionIndex}");
                 }
 
-                // Update sidebar question status to show current question as visited
-                if (currentQuestionIndex >= 0)
-                {
-                    int questionNumber = currentQuestionIndex + 1;
-                    UpdateSidebarQuestionStatus(questionNumber, QuestionStatus.NotAnswered);
-                }
+                // Update current question highlighting only (don't change status immediately)
+                UpdateCurrentQuestionHighlighting();
+                
+                // Update flag button state based on current question's marked status
+                UpdateFlagButtonState();
                 
                 // Update the next button state
                 UpdateNextButtonState();
@@ -2445,13 +2491,45 @@ namespace SafeExamBrowser
 
         private void MarkForReviewButton_Click(object sender, RoutedEventArgs e)
         {
-            int questionNumber = currentQuestionIndex + 1;
+            // Use section-relative question number (1-based)
+            int sectionQuestionNumber = currentQuestionIndex + 1;
             bool isMarked = markForReviewButton.IsChecked == true;
             
-            // Update the sidebar question status
-            UpdateSidebarQuestionStatus(questionNumber, 
-                isMarked ? QuestionStatus.MarkedForReview : QuestionStatus.Answered, 
-                isMarked);
+            Console.WriteLine($"🔵 MarkForReviewButton_Click: Toggling flag for question {sectionQuestionNumber}, isMarked = {isMarked}");
+            
+            // Determine the appropriate status based on whether the question is answered
+            bool isAnswered = false;
+            if (currentSection == 1 && currentQuestionIndex < aptitudeUserAnswers.Count)
+            {
+                isAnswered = aptitudeUserAnswers[currentQuestionIndex] != -1;
+            }
+            else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
+            {
+                isAnswered = technicalUserAnswers[currentQuestionIndex] != -1;
+            }
+            else if (currentSection == 3 && currentQuestionIndex < codingUserAnswers.Count)
+            {
+                isAnswered = codingUserAnswers[currentQuestionIndex] != -1;
+            }
+            
+            // Keep the original status (Answered/NotAnswered) and only toggle the flag
+            QuestionStatus status = isAnswered ? QuestionStatus.Answered : QuestionStatus.NotAnswered;
+            
+            // Update the sidebar question status with the flag toggle
+            UpdateSidebarQuestionStatus(sectionQuestionNumber, status, isMarked);
+            Console.WriteLine($"🔵 MarkForReviewButton_Click: Updated question {sectionQuestionNumber} status to {status}, isMarked = {isMarked}");
+            
+            // Force UI refresh to ensure immediate visual update
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                // Force refresh the sidebar display
+                if (sectionPanel.ItemsSource is ObservableCollection<SectionSummary> currentSections && 
+                    currentSections.Count > 0 && currentSection <= currentSections.Count)
+                {
+                    var section = Sections[currentSection - 1];
+                    currentSections[0].Questions = new ObservableCollection<QuestionSummary>(section.Questions);
+                }
+            }), System.Windows.Threading.DispatcherPriority.Render);
         }
 
         private async void PreviousButton_Click(object sender, RoutedEventArgs e)
@@ -2460,6 +2538,49 @@ namespace SafeExamBrowser
             {
                 await SaveCurrentAnswer(); // Save answer regardless of question type
                 Console.WriteLine($"DEBUG: PreviousButton_Click - currentQuestionIndex = {currentQuestionIndex}, currentSection = {currentSection}");
+
+                // Update sidebar status for current question based on whether it was answered
+                Console.WriteLine($"🔵 PreviousButton_Click: Updating sidebar status for current question {currentQuestionIndex + 1}");
+                bool isAnswered = false;
+                QuestionStatus status;
+                
+                if (currentSection == 1 && currentQuestionIndex < aptitudeUserAnswers.Count)
+                {
+                    isAnswered = aptitudeUserAnswers[currentQuestionIndex] != -1;
+                    status = isAnswered ? QuestionStatus.Answered : QuestionStatus.NotAnswered;
+                }
+                else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
+                {
+                    isAnswered = technicalUserAnswers[currentQuestionIndex] != -1;
+                    status = isAnswered ? QuestionStatus.Answered : QuestionStatus.NotAnswered;
+                }
+                else if (currentSection == 3)
+                {
+                    // For coding questions, mark as visited when navigated to
+                    status = QuestionStatus.NotAnswered; // Will be updated to Answered when submitted
+                }
+                else
+                {
+                    status = QuestionStatus.NotAnswered;
+                }
+                
+                // Use section-relative question number (1-based)
+                int sectionQuestionNumber = currentQuestionIndex + 1;
+                
+                // Get the current flag state to preserve it
+                bool preserveFlagState = false;
+                if (Sections != null && Sections.Count >= currentSection)
+                {
+                    var section = Sections[currentSection - 1];
+                    if (section.Questions != null && currentQuestionIndex < section.Questions.Count)
+                    {
+                        preserveFlagState = section.Questions[currentQuestionIndex].IsMarkedForReview;
+                        Console.WriteLine($"   Preserving flag state: {preserveFlagState}");
+                    }
+                }
+                
+                UpdateSidebarQuestionStatus(sectionQuestionNumber, status, preserveFlagState);
+                Console.WriteLine($"🔵 PreviousButton_Click: Updated question {sectionQuestionNumber} status to {status}, flag preserved: {preserveFlagState}");
 
                 // Prevent navigation back to aptitude section if in technical section
                 if (currentSection == 2 && currentQuestionIndex <= 0)
@@ -2671,6 +2792,56 @@ namespace SafeExamBrowser
                 Console.WriteLine($"🔵 NextButton_Click: Calling SaveCurrentAnswer()");
                 await SaveCurrentAnswer();
                 Console.WriteLine($"🔵 NextButton_Click: SaveCurrentAnswer() completed");
+
+                // Update sidebar status for current question based on whether it was answered
+                Console.WriteLine($"🔵 NextButton_Click: Updating sidebar status for current question {currentQuestionIndex + 1}");
+                Console.WriteLine($"   Current question index: {currentQuestionIndex}, Section: {currentSection}");
+                
+                bool isAnswered = false;
+                QuestionStatus status;
+                
+                if (currentSection == 1 && currentQuestionIndex < aptitudeUserAnswers.Count)
+                {
+                    isAnswered = aptitudeUserAnswers[currentQuestionIndex] != -1;
+                    status = isAnswered ? QuestionStatus.Answered : QuestionStatus.NotAnswered;
+                    Console.WriteLine($"   Aptitude question {currentQuestionIndex + 1}: answer value = {aptitudeUserAnswers[currentQuestionIndex]}, isAnswered = {isAnswered}");
+                }
+                else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
+                {
+                    isAnswered = technicalUserAnswers[currentQuestionIndex] != -1;
+                    status = isAnswered ? QuestionStatus.Answered : QuestionStatus.NotAnswered;
+                    Console.WriteLine($"   Technical question {currentQuestionIndex + 1}: answer value = {technicalUserAnswers[currentQuestionIndex]}, isAnswered = {isAnswered}");
+                }
+                else if (currentSection == 3)
+                {
+                    // For coding questions, mark as visited when navigated to
+                    status = QuestionStatus.NotAnswered; // Will be updated to Answered when submitted
+                    Console.WriteLine($"   Coding question {currentQuestionIndex + 1}: marking as visited");
+                }
+                else
+                {
+                    status = QuestionStatus.NotAnswered;
+                    Console.WriteLine($"   ❌ Error: Invalid section {currentSection} or question index {currentQuestionIndex} out of range");
+                }
+                
+                // Use section-relative question number (1-based)
+                int sectionQuestionNumber = currentQuestionIndex + 1;
+                Console.WriteLine($"   Final status for question {sectionQuestionNumber}: {status}");
+                
+                // Get the current flag state to preserve it
+                bool preserveFlagState = false;
+                if (Sections != null && Sections.Count >= currentSection)
+                {
+                    var section = Sections[currentSection - 1];
+                    if (section.Questions != null && currentQuestionIndex < section.Questions.Count)
+                    {
+                        preserveFlagState = section.Questions[currentQuestionIndex].IsMarkedForReview;
+                        Console.WriteLine($"   Preserving flag state: {preserveFlagState}");
+                    }
+                }
+                
+                UpdateSidebarQuestionStatus(sectionQuestionNumber, status, preserveFlagState);
+                Console.WriteLine($"🔵 NextButton_Click: Updated question {sectionQuestionNumber} status to {status}, flag preserved: {preserveFlagState}");
 
                 // Handle navigation based on current section
                 if (currentSection == 1) // Aptitude section
@@ -3165,6 +3336,26 @@ namespace SafeExamBrowser
                         // Save current answer
                         await SaveCurrentAnswer();
                         
+                        // Update sidebar status for coding question - mark as answered
+                        Console.WriteLine($"🔵 SubmitButton_Click: Updating sidebar status for coding question {currentQuestionIndex + 1}");
+                        int sectionQuestionNumber = currentQuestionIndex + 1;
+                        
+                        // Get the current flag state to preserve it
+                        bool preserveFlagState = false;
+                        if (Sections != null && Sections.Count >= currentSection)
+                        {
+                            var section = Sections[currentSection - 1];
+                            if (section.Questions != null && currentQuestionIndex < section.Questions.Count)
+                            {
+                                preserveFlagState = section.Questions[currentQuestionIndex].IsMarkedForReview;
+                                Console.WriteLine($"   Preserving flag state: {preserveFlagState}");
+                            }
+                        }
+                        
+                        // For coding questions, mark as answered when submitted
+                        UpdateSidebarQuestionStatus(sectionQuestionNumber, QuestionStatus.Answered, preserveFlagState);
+                        Console.WriteLine($"🔵 SubmitButton_Click: Updated coding question {sectionQuestionNumber} status to Answered");
+                        
                         Console.WriteLine($"DEBUG: SubmitButton_Click - Answer saved for last coding question");
                         Console.WriteLine($"DEBUG: SubmitButton_Click - No break page - user should use Submit Exam button for final submission");
                         
@@ -3234,9 +3425,10 @@ namespace SafeExamBrowser
             {
                 technicalUserAnswers[currentQuestionIndex] = -1;
             }
-            else if (currentSection == 3 && currentQuestionIndex < codingUserAnswers.Count)
+            else if (currentSection == 3)
             {
-                codingUserAnswers[currentQuestionIndex] = -1;
+                // Coding questions don't have multiple choice answers to clear
+                Console.WriteLine($"   Coding question - no multiple choice answers to clear");
             }
 
             // Uncheck all options (for MCQ sections only)
@@ -3249,21 +3441,11 @@ namespace SafeExamBrowser
     }
 
             
-            if (sectionPanel.ItemsSource is IEnumerable<SectionViewModel> sectionVMs)
-            {
-                var sectionVM = sectionVMs.FirstOrDefault();
-                if (sectionVM != null)
-                {
-                    int sectionQuestionNumber = currentQuestionIndex + 1;
-                    if (currentSection == 2) sectionQuestionNumber = currentQuestionIndex - 24;
-                    if (currentSection == 3) sectionQuestionNumber = currentQuestionIndex - 49;
-                    if (sectionQuestionNumber >= 1 && sectionQuestionNumber <= sectionVM.Questions.Count)
-                    {
-                        sectionVM.Questions[sectionQuestionNumber - 1].Status = QuestionStatus.NotAnswered;
-                        sectionPanel.Items.Refresh();
-                    }
-                }
-            }
+            // Update sidebar status for current question to NotAnswered
+            Console.WriteLine($"🔵 ClearResponseButton_Click: Updating sidebar status for current question {currentQuestionIndex + 1} to NotAnswered");
+            // Use section-relative question number (1-based)
+            int sectionQuestionNumber = currentQuestionIndex + 1;
+            UpdateSidebarQuestionStatus(sectionQuestionNumber, QuestionStatus.NotAnswered);
         }
 
         // Radio button event handlers
@@ -3279,7 +3461,7 @@ namespace SafeExamBrowser
                 aptitudeUserAnswers[currentQuestionIndex] = 0;
                 Console.WriteLine($"   After: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
                 Console.WriteLine($"   Set aptitudeUserAnswers[{currentQuestionIndex}] = 0 (Option A)");
-                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed immediate sidebar update - will be updated when navigating to next question
                 // Removed automatic save - user must manually save or use navigation buttons
             }
             else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
@@ -3288,17 +3470,13 @@ namespace SafeExamBrowser
                 technicalUserAnswers[currentQuestionIndex] = 0;
                 Console.WriteLine($"   After: technicalUserAnswers[{currentQuestionIndex}] = {technicalUserAnswers[currentQuestionIndex]}");
                 Console.WriteLine($"   Set technicalUserAnswers[{currentQuestionIndex}] = 0 (Option A)");
-                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed immediate sidebar update - will be updated when navigating to next question
                 // Removed automatic save - user must manually save or use navigation buttons
             }
-            else if (currentSection == 3 && currentQuestionIndex < codingUserAnswers.Count)
+            else if (currentSection == 3)
             {
-                Console.WriteLine($"   Before: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
-                codingUserAnswers[currentQuestionIndex] = 0;
-                Console.WriteLine($"   After: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
-                Console.WriteLine($"   Set codingUserAnswers[{currentQuestionIndex}] = 0 (Option A)");
-                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
-                // Removed automatic save - user must manually save or use navigation buttons
+                // Coding questions don't have multiple choice options
+                Console.WriteLine($"   Coding question - no multiple choice options to handle");
             }
             else
             {
@@ -3321,7 +3499,7 @@ namespace SafeExamBrowser
                 aptitudeUserAnswers[currentQuestionIndex] = 1;
                 Console.WriteLine($"   After: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
                 Console.WriteLine($"   Set aptitudeUserAnswers[{currentQuestionIndex}] = 1 (Option B)");
-                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed immediate sidebar update - will be updated when navigating to next question
                 // Removed automatic save - user must manually save or use navigation buttons
             }
             else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
@@ -3330,17 +3508,13 @@ namespace SafeExamBrowser
                 technicalUserAnswers[currentQuestionIndex] = 1;
                 Console.WriteLine($"   After: technicalUserAnswers[{currentQuestionIndex}] = {technicalUserAnswers[currentQuestionIndex]}");
                 Console.WriteLine($"   Set technicalUserAnswers[{currentQuestionIndex}] = 1 (Option B)");
-                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed immediate sidebar update - will be updated when navigating to next question
                 // Removed automatic save - user must manually save or use navigation buttons
             }
-            else if (currentSection == 3 && currentQuestionIndex < codingUserAnswers.Count)
+            else if (currentSection == 3)
             {
-                Console.WriteLine($"   Before: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
-                codingUserAnswers[currentQuestionIndex] = 1;
-                Console.WriteLine($"   After: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
-                Console.WriteLine($"   Set codingUserAnswers[{currentQuestionIndex}] = 1 (Option B)");
-                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
-                // Removed automatic save - user must manually save or use navigation buttons
+                // Coding questions don't have multiple choice options
+                Console.WriteLine($"   Coding question - no multiple choice options to handle");
             }
             else
             {
@@ -3363,7 +3537,7 @@ namespace SafeExamBrowser
                 aptitudeUserAnswers[currentQuestionIndex] = 2;
                 Console.WriteLine($"   After: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
                 Console.WriteLine($"   Set aptitudeUserAnswers[{currentQuestionIndex}] = 2 (Option C)");
-                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed immediate sidebar update - will be updated when navigating to next question
                 // Removed automatic save - user must manually save or use navigation buttons
             }
             else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
@@ -3375,14 +3549,10 @@ namespace SafeExamBrowser
                 UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
                 // Removed automatic save - user must manually save or use navigation buttons
             }
-            else if (currentSection == 3 && currentQuestionIndex < codingUserAnswers.Count)
+            else if (currentSection == 3)
             {
-                Console.WriteLine($"   Before: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
-                codingUserAnswers[currentQuestionIndex] = 2;
-                Console.WriteLine($"   After: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
-                Console.WriteLine($"   Set codingUserAnswers[{currentQuestionIndex}] = 2 (Option C)");
-                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
-                // Removed automatic save - user must manually save or use navigation buttons
+                // Coding questions don't have multiple choice options
+                Console.WriteLine($"   Coding question - no multiple choice options to handle");
             }
             else
             {
@@ -3405,7 +3575,7 @@ namespace SafeExamBrowser
                 aptitudeUserAnswers[currentQuestionIndex] = 3;
                 Console.WriteLine($"   After: aptitudeUserAnswers[{currentQuestionIndex}] = {aptitudeUserAnswers[currentQuestionIndex]}");
                 Console.WriteLine($"   Set aptitudeUserAnswers[{currentQuestionIndex}] = 3 (Option D)");
-                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed immediate sidebar update - will be updated when navigating to next question
                 // Removed automatic save - user must manually save or use navigation buttons
             }
             else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
@@ -3414,17 +3584,13 @@ namespace SafeExamBrowser
                 technicalUserAnswers[currentQuestionIndex] = 3;
                 Console.WriteLine($"   After: technicalUserAnswers[{currentQuestionIndex}] = {technicalUserAnswers[currentQuestionIndex]}");
                 Console.WriteLine($"   Set technicalUserAnswers[{currentQuestionIndex}] = 3 (Option D)");
-                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
+                // Removed immediate sidebar update - will be updated when navigating to next question
                 // Removed automatic save - user must manually save or use navigation buttons
             }
-            else if (currentSection == 3 && currentQuestionIndex < codingUserAnswers.Count)
+            else if (currentSection == 3)
             {
-                Console.WriteLine($"   Before: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
-                codingUserAnswers[currentQuestionIndex] = 3;
-                Console.WriteLine($"   After: codingUserAnswers[{currentQuestionIndex}] = {codingUserAnswers[currentQuestionIndex]}");
-                Console.WriteLine($"   Set codingUserAnswers[{currentQuestionIndex}] = 3 (Option D)");
-                UpdateSidebarQuestionStatus(currentQuestionIndex + 1, QuestionStatus.Answered);
-                // Removed automatic save - user must manually save or use navigation buttons
+                // Coding questions don't have multiple choice options
+                Console.WriteLine($"   Coding question - no multiple choice options to handle");
             }
             else
             {
@@ -3549,6 +3715,50 @@ namespace SafeExamBrowser
                 }
 
                 await SaveCurrentAnswer();
+                
+                // Update sidebar status for current question based on whether it was answered
+                Console.WriteLine($"🔵 QuestionButton_Click: Updating sidebar status for current question {currentQuestionIndex + 1}");
+                bool isAnswered = false;
+                QuestionStatus status;
+                
+                if (currentSection == 1 && currentQuestionIndex < aptitudeUserAnswers.Count)
+                {
+                    isAnswered = aptitudeUserAnswers[currentQuestionIndex] != -1;
+                    status = isAnswered ? QuestionStatus.Answered : QuestionStatus.NotAnswered;
+                }
+                else if (currentSection == 2 && currentQuestionIndex < technicalUserAnswers.Count)
+                {
+                    isAnswered = technicalUserAnswers[currentQuestionIndex] != -1;
+                    status = isAnswered ? QuestionStatus.Answered : QuestionStatus.NotAnswered;
+                }
+                else if (currentSection == 3)
+                {
+                    // For coding questions, mark as visited when navigated to
+                    status = QuestionStatus.NotAnswered; // Will be updated to Answered when submitted
+                }
+                else
+                {
+                    status = QuestionStatus.NotAnswered;
+                }
+                
+                // Use section-relative question number (1-based)
+                int sectionQuestionNumber = currentQuestionIndex + 1;
+                
+                // Get the current flag state to preserve it
+                bool preserveFlagState = false;
+                if (Sections != null && Sections.Count >= currentSection)
+                {
+                    var section = Sections[currentSection - 1];
+                    if (section.Questions != null && currentQuestionIndex < section.Questions.Count)
+                    {
+                        preserveFlagState = section.Questions[currentQuestionIndex].IsMarkedForReview;
+                        Console.WriteLine($"   Preserving flag state: {preserveFlagState}");
+                    }
+                }
+                
+                UpdateSidebarQuestionStatus(sectionQuestionNumber, status, preserveFlagState);
+                Console.WriteLine($"🔵 QuestionButton_Click: Updated question {sectionQuestionNumber} status to {status}, flag preserved: {preserveFlagState}");
+                
                 currentQuestionIndex = actualIndex;
                 await DisplayCurrentQuestionAsync();
                 UpdateNextButtonState();
@@ -4201,15 +4411,74 @@ namespace SafeExamBrowser
         {
             try
             {
+                Console.WriteLine($"🔵 UpdateSidebarQuestionStatus: Updating question {questionNumber} to status {status}, isMarkedForReview = {isMarkedForReview}");
+                Console.WriteLine($"   Current section: {currentSection}, Sections count: {Sections?.Count ?? 0}");
+                
                 if (Sections != null && Sections.Count >= currentSection)
                 {
                     var section = Sections[currentSection - 1];
+                    Console.WriteLine($"   Section questions count: {section.Questions?.Count ?? 0}");
+                    
                     if (section.Questions != null && questionNumber <= section.Questions.Count)
                     {
                         var question = section.Questions[questionNumber - 1];
+                        Console.WriteLine($"   Before update - Question {questionNumber}: Status = {question.Status}, IsMarked = {question.IsMarkedForReview}");
+                        
                         question.Status = status;
                         question.IsMarkedForReview = isMarkedForReview;
                         question.IsAnswered = (status == QuestionStatus.Answered);
+                        
+                        Console.WriteLine($"   After update - Question {questionNumber}: Status = {question.Status}, IsMarked = {question.IsMarkedForReview}");
+                        
+                        // Force refresh the sidebar display
+                        if (sectionPanel.ItemsSource is ObservableCollection<SectionSummary> currentSections && 
+                            currentSections.Count > 0)
+                        {
+                            currentSections[0].Questions = new ObservableCollection<QuestionSummary>(section.Questions);
+                            Console.WriteLine($"   ✅ Sidebar refreshed successfully");
+                        }
+                        else
+                        {
+                            Console.WriteLine($"   ⚠️ Warning: Could not refresh sidebar - ItemsSource is null or empty");
+                        }
+                    }
+                    else
+                    {
+                        Console.WriteLine($"   ❌ Error: Invalid question number {questionNumber} or section questions is null");
+                    }
+                }
+                else
+                {
+                    Console.WriteLine($"   ❌ Error: Sections is null or current section {currentSection} is out of range");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error updating sidebar question status: {ex.Message}");
+                Console.WriteLine($"Stack trace: {ex.StackTrace}");
+            }
+        }
+
+        private void UpdateCurrentQuestionHighlighting()
+        {
+            try
+            {
+                if (Sections != null && Sections.Count >= currentSection)
+                {
+                    var section = Sections[currentSection - 1];
+                    if (section.Questions != null)
+                    {
+                        // Clear all current question highlighting
+                        foreach (var question in section.Questions)
+                        {
+                            question.IsCurrentQuestion = false;
+                        }
+                        
+                        // Set current question highlighting
+                        if (currentQuestionIndex < section.Questions.Count)
+                        {
+                            section.Questions[currentQuestionIndex].IsCurrentQuestion = true;
+                        }
                         
                         // Force refresh the sidebar display
                         if (sectionPanel.ItemsSource is ObservableCollection<SectionSummary> currentSections && 
@@ -4222,7 +4491,28 @@ namespace SafeExamBrowser
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error updating sidebar question status: {ex.Message}");
+                Console.WriteLine($"Error updating current question highlighting: {ex.Message}");
+            }
+        }
+
+        private void UpdateFlagButtonState()
+        {
+            try
+            {
+                if (Sections != null && Sections.Count >= currentSection)
+                {
+                    var section = Sections[currentSection - 1];
+                    if (section.Questions != null && currentQuestionIndex < section.Questions.Count)
+                    {
+                        var currentQuestion = section.Questions[currentQuestionIndex];
+                        markForReviewButton.IsChecked = currentQuestion.IsMarkedForReview;
+                        Console.WriteLine($"🔵 UpdateFlagButtonState: Updated flag button for question {currentQuestionIndex + 1}, IsMarked = {currentQuestion.IsMarkedForReview}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error updating flag button state: {ex.Message}");
             }
         }
 
@@ -4317,6 +4607,7 @@ namespace SafeExamBrowser
         private bool _isAnswered;
         private int _number;
         private QuestionStatus _status;
+        private bool _isCurrentQuestion;
 
         public int Number
         {
@@ -4368,6 +4659,16 @@ namespace SafeExamBrowser
             }
         }
 
+        public bool IsCurrentQuestion
+        {
+            get => _isCurrentQuestion;
+            set
+            {
+                _isCurrentQuestion = value;
+                OnPropertyChanged(nameof(IsCurrentQuestion));
+            }
+        }
+
         public event PropertyChangedEventHandler PropertyChanged;
         protected void OnPropertyChanged(string name)
         {
@@ -4411,7 +4712,7 @@ namespace SafeExamBrowser
                     case QuestionStatus.NotAnswered:
                         return new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#D32F2F"));
                     case QuestionStatus.Answered:
-                        return new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#388E3C"));
+                        return new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#4CAF50"));
                     default:
                         return new SolidColorBrush(System.Windows.Media.Colors.Gray);
                 }

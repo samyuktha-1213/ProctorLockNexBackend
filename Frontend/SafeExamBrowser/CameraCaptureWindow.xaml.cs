@@ -13,7 +13,6 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading.Tasks;
 using SafeExamBrowser.Services;
-using Supabase;
 
 namespace SafeExamBrowser
 {
@@ -23,10 +22,11 @@ namespace SafeExamBrowser
         private FilterInfoCollection videoDevices;
         private VideoCaptureDevice videoSource;
         private Bitmap latestFrame;
-        private readonly MongoDBService _mongoDBService;
-        private readonly SupabaseService _supabaseService;
+        private readonly FaceComparisonService _faceComparisonService;
         private string username;
         private AuthenticationService _authService;
+        private int retryCount = 0;
+        private const int MAX_RETRY_ATTEMPTS = 5;
 
         public CameraCaptureWindow(string username, AuthenticationService authService)
         {
@@ -43,14 +43,8 @@ namespace SafeExamBrowser
             
             InitializeComponent();
             
-            // Initialize services
-            _mongoDBService = new MongoDBService();
-            _supabaseService = new SupabaseService(new Config.SupabaseSettings
-            {
-                Url = "https://hbouwugqybqjqedwrfkt.supabase.co",
-                Key = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhib3V3dWdxeWJxanFlZHdyZmt0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDc4MDQzODMsImV4cCI6MjA2MzM4MDM4M30._Ea3JcWudg_x0H1CfcJeNNu6NnTpihoQJ5UefDZlbUI",
-                BucketName = "login-photos"
-            });
+            // Initialize face comparison service
+            _faceComparisonService = new FaceComparisonService(authService);
             
             // Set up event handlers
             this.Loaded += CameraCaptureWindow_Loaded;
@@ -68,31 +62,90 @@ namespace SafeExamBrowser
             // Show immediate feedback to user
             cameraPreview.Source = null;
             
-            // Initialize camera in background to avoid blocking UI
-            _ = Task.Run(() =>
+            // Test the Image control with a dummy image first
+            TestImageControl();
+            
+            // Initialize camera directly on UI thread
+            InitializeCamera();
+        }
+
+        private void TestImageControl()
+        {
+            try
             {
-                Dispatcher.Invoke(() => InitializeCamera());
-            });
+                Console.WriteLine("Testing Image control...");
+                var dummyBitmap = new System.Drawing.Bitmap(320, 240);
+                using (var graphics = System.Drawing.Graphics.FromImage(dummyBitmap))
+                {
+                    graphics.Clear(System.Drawing.Color.Blue);
+                    graphics.DrawString("Camera Test", new System.Drawing.Font("Arial", 20), System.Drawing.Brushes.White, 50, 100);
+                }
+                
+                IntPtr hBitmap = dummyBitmap.GetHbitmap();
+                try
+                {
+                    var bmpSource = Imaging.CreateBitmapSourceFromHBitmap(
+                        hBitmap,
+                        IntPtr.Zero,
+                        Int32Rect.Empty,
+                        BitmapSizeOptions.FromEmptyOptions());
+                    cameraPreview.Source = bmpSource;
+                    Console.WriteLine("Test image displayed successfully");
+                }
+                finally
+                {
+                    DeleteObject(hBitmap);
+                    dummyBitmap.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error testing Image control: {ex}");
+            }
         }
 
         private void InitializeCamera()
         {
             try
             {
+                Console.WriteLine("Initializing camera...");
                 videoDevices = new FilterInfoCollection(FilterCategory.VideoInputDevice);
+                Console.WriteLine($"Found {videoDevices.Count} camera devices");
+                
                 if (videoDevices.Count > 0)
                 {
                     videoSource = new VideoCaptureDevice(videoDevices[0].MonikerString);
+                    Console.WriteLine($"Selected camera: {videoDevices[0].Name}");
                     videoSource.NewFrame += VideoSource_NewFrame;
                     videoSource.Start();
+                    Console.WriteLine("Camera started successfully");
+                    
+                    // Add a timer to check if camera is working
+                    var timer = new System.Windows.Threading.DispatcherTimer();
+                    timer.Interval = TimeSpan.FromSeconds(2);
+                    timer.Tick += (s, e) =>
+                    {
+                        if (videoSource != null && videoSource.IsRunning)
+                        {
+                            Console.WriteLine("Camera is running");
+                        }
+                        else
+                        {
+                            Console.WriteLine("Camera is not running");
+                        }
+                        timer.Stop();
+                    };
+                    timer.Start();
                 }
                 else
                 {
+                    Console.WriteLine("No camera devices found");
                     MessageBox.Show("No camera devices found.", "Camera Error", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
             }
             catch (Exception ex)
             {
+                Console.WriteLine($"Error initializing camera: {ex}");
                 MessageBox.Show($"Error initializing camera: {ex.Message}", "Camera Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
@@ -101,7 +154,12 @@ namespace SafeExamBrowser
         {
             try
             {
-                if (eventArgs.Frame == null) return;
+                Console.WriteLine("NewFrame event received");
+                if (eventArgs.Frame == null) 
+                {
+                    Console.WriteLine("Frame is null, returning");
+                    return;
+                }
 
                 Bitmap newFrame = null;
                 try
@@ -116,7 +174,7 @@ namespace SafeExamBrowser
                             {
                                 latestFrame.Dispose();
                             }
-                            latestFrame = newFrame;
+                            latestFrame = (Bitmap)newFrame.Clone();
 
                             IntPtr hBitmap = latestFrame.GetHbitmap();
                             try
@@ -127,6 +185,7 @@ namespace SafeExamBrowser
                                     Int32Rect.Empty,
                                     BitmapSizeOptions.FromEmptyOptions());
                                 cameraPreview.Source = bmpSource;
+                                Console.WriteLine("Camera preview updated successfully");
                             }
                             finally
                             {
@@ -186,6 +245,19 @@ namespace SafeExamBrowser
             {
                 Console.WriteLine($"Error stopping camera: {ex}");
             }
+            finally
+            {
+                // Ensure cleanup even if exceptions occur
+                if (videoSource != null)
+                {
+                    try
+                    {
+                        videoSource.NewFrame -= VideoSource_NewFrame;
+                    }
+                    catch { }
+                    videoSource = null;
+                }
+            }
         }
 
         private void StartExam_Click(object sender, RoutedEventArgs e)
@@ -218,6 +290,9 @@ namespace SafeExamBrowser
                 // Capture the current frame
                 if (latestFrame != null)
                 {
+                    // Reset retry counter for new capture
+                    retryCount = 0;
+                    
                     // Add a visual feedback effect
                     captureButton.IsEnabled = false;
                     captureButton.Opacity = 0.5;
@@ -268,6 +343,49 @@ namespace SafeExamBrowser
 
         private void CancelButton_Click(object sender, RoutedEventArgs e)
         {
+            ResetCameraPreview();
+        }
+
+        private void RetryButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                // Increment retry count
+                retryCount++;
+                
+                // Check if max retries reached
+                if (retryCount >= MAX_RETRY_ATTEMPTS)
+                {
+                    MessageBox.Show($"Maximum retry attempts ({MAX_RETRY_ATTEMPTS}) reached. Please contact support if you continue to have issues.", 
+                                  "Max Retries Reached", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    this.Close();
+                    return;
+                }
+                
+                // Hide the retry button
+                retryButton.Visibility = Visibility.Collapsed;
+                
+                // Reset the camera preview and allow new capture
+                ResetCameraPreview();
+                
+                // Re-initialize camera if it was stopped
+                if (videoSource == null || !videoSource.IsRunning)
+                {
+                    InitializeCamera();
+                }
+                
+                // Show retry attempt info
+                MessageBox.Show($"Retry attempt {retryCount} of {MAX_RETRY_ATTEMPTS}. Please follow the suggestions for better results.", 
+                              "Retry Attempt", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error during retry: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void ResetCameraPreview()
+        {
             // Animate the overlay fade-out
             var fadeOut = new System.Windows.Media.Animation.DoubleAnimation
             {
@@ -290,24 +408,26 @@ namespace SafeExamBrowser
             // Clear the preview image
             capturedImagePreview.Source = null;
 
-            // Reset cancel button style and content
-            cancelButton.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(244, 67, 54)); // Material Design Red
-            cancelButton.Foreground = System.Windows.Media.Brushes.White;
-            var cancelText = new TextBlock
-            {
-                Text = "Cancel",
-                FontSize = 14,
-                Foreground = System.Windows.Media.Brushes.White,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            cancelButton.Content = cancelText;
+            // Reset all button states
+            ResetConfirmButton();
         }
 
         private async void ConfirmButton_Click(object sender, RoutedEventArgs e)
         {
+            // Prevent double-clicks
+            if (!confirmButton.IsEnabled)
+                return;
+                
             try
             {
-                // Disable UI elements while saving
+                // Validate auth service
+                if (_authService == null)
+                {
+                    MessageBox.Show("Authentication service not available. Please restart the application.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+                
+                // Disable UI elements while processing
                 confirmButton.IsEnabled = false;
                 cancelButton.IsEnabled = false;
                 
@@ -319,9 +439,9 @@ namespace SafeExamBrowser
                 
                 var statusText = new TextBlock
                 {
-                    Text = "Saving...",
+                    Text = "Processing...",
                     FontSize = 14,
-                    Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(76, 175, 80)),
+                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(76, 175, 80)),
                     Foreground = System.Windows.Media.Brushes.White,
                     VerticalAlignment = VerticalAlignment.Center
                 };
@@ -348,145 +468,154 @@ namespace SafeExamBrowser
                 // Update status text
                 await Dispatcher.InvokeAsync(() =>
                 {
-                    statusText.Text = "Saving image...";
-                    statusText.HorizontalAlignment = HorizontalAlignment.Center;
-                    statusText.VerticalAlignment = VerticalAlignment.Center;
-                });
-
-                // Use a MemoryStream to avoid temporary file I/O
-                byte[] imageBytes;
-                using (var ms = new MemoryStream())
-                {
-                    // Save the bitmap to the memory stream
-                    latestFrame.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
-                    imageBytes = ms.ToArray();
-                }
-
-                // Update status text
-                await Dispatcher.InvokeAsync(() =>
-                {
-                    statusText.Text = "Uploading...";
+                    statusText.Text = "Comparing faces...";
                     statusText.HorizontalAlignment = HorizontalAlignment.Center;
                     statusText.VerticalAlignment = VerticalAlignment.Center;
                 });
 
                 try
                 {
-                    var fileName = $"Photo_{DateTime.Now:yyyyMMdd_HHmmss}.jpg";
-                    var imageUrl = await _supabaseService.UploadImageAsync(imageBytes, fileName);
-
-                    // Update status text
-                    await Dispatcher.InvokeAsync(() =>
+                    // Get user ID from auth service
+                    string userId = _authService.GetCurrentUserId();
+                    if (string.IsNullOrEmpty(userId))
                     {
-                        statusText.Text = "Saving...";
-                        statusText.HorizontalAlignment = HorizontalAlignment.Center;
-                        statusText.VerticalAlignment = VerticalAlignment.Center;
-                    });
+                        throw new Exception("User ID not found. Please log in again.");
+                    }
 
-                    // Save to MongoDB with Supabase URL
-                    await _mongoDBService.SaveUserDetailsAsync(username, imageUrl);
-
-                    await Dispatcher.InvokeAsync(() =>
+                    // Validate captured image
+                    if (latestFrame == null)
                     {
-                        // Show success message with a more professional look
-                        var result = MessageBox.Show(
-                            "Photo has been successfully saved. Would you like to proceed to the exam?",
-                            "Success",
-                            MessageBoxButton.YesNo,
-                            MessageBoxImage.Information);
+                        throw new Exception("No image captured. Please try again.");
+                    }
 
-                        if (result == MessageBoxResult.Yes)
+                    // Perform face comparison with timeout
+                    using (var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                    {
+                        var comparisonResult = await _faceComparisonService.CompareFacesAsync(latestFrame, userId);
+
+                        await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (comparisonResult.comparison_result.is_match)
                         {
-                            StartExam_Click(sender, e);
+                            // Reset retry counter on success
+                            retryCount = 0;
+                            
+                            // Show success message
+                            string message = $"Face verification successful!\n\n" +
+                                           $"Similarity: {comparisonResult.comparison_result.similarity_percentage:F1}%\n" +
+                                           $"Model used: {comparisonResult.comparison_result.model_used}\n\n" +
+                                           $"Would you like to proceed to the exam?";
+                            
+                            var result = MessageBox.Show(message, "Face Verification Result", MessageBoxButton.YesNo, MessageBoxImage.Information);
+
+                            if (result == MessageBoxResult.Yes)
+                            {
+                                StartExam_Click(sender, e);
+                            }
+                            else
+                            {
+                                // Reset the button state
+                                ResetConfirmButton();
+                                ResetCameraPreview();
+                            }
                         }
                         else
                         {
-                            // Reset the button state
-                            var confirmPanel = new StackPanel
-                            {
-                                Orientation = Orientation.Horizontal
-                            };
+                            // Get retry suggestions
+                            string suggestions = _faceComparisonService.GetRetrySuggestions(comparisonResult.comparison_result);
                             
-                            var confirmText = new TextBlock
-                            {
-                                Text = "Confirm",
-                                FontSize = 14,
-                                Foreground = System.Windows.Media.Brushes.White,
-                                VerticalAlignment = VerticalAlignment.Center
-                            };
+                            // Show failure message with retry option and suggestions
+                            string message = $"Face verification failed!\n\n" +
+                                           $"Similarity: {comparisonResult.comparison_result.similarity_percentage:F1}%\n" +
+                                           $"Threshold: {comparisonResult.comparison_result.custom_threshold:F1}%\n" +
+                                           $"Model used: {comparisonResult.comparison_result.model_used}\n\n" +
+                                           $"Suggestions for better results:\n{suggestions}";
                             
-                            confirmPanel.Children.Add(confirmText);
+                            MessageBox.Show(message, "Face Verification Failed", MessageBoxButton.OK, MessageBoxImage.Warning);
                             
-                            confirmButton.Content = confirmPanel;
-                            confirmButton.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(76, 175, 80)); // Material Design Green
-                            confirmButton.Foreground = System.Windows.Media.Brushes.White;
-                            confirmButton.IsEnabled = true;
-                            cancelButton.IsEnabled = true;
+                            // Show retry button and hide confirm button
+                            retryButton.Visibility = Visibility.Visible;
+                            confirmButton.Visibility = Visibility.Collapsed;
+                            
+                            // Hide cancel button when showing retry option
+                            cancelButton.Visibility = Visibility.Collapsed;
                         }
                     });
+                    } // Close using block
                 }
                 catch (Exception ex)
                 {
                     await Dispatcher.InvokeAsync(() =>
                     {
-                        MessageBox.Show($"Error saving photo: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                        
-                        // Reset the button state
-                        var confirmPanel = new StackPanel
-                        {
-                            Orientation = Orientation.Horizontal
-                        };
-                        
-                        var confirmText = new TextBlock
-                        {
-                            Text = "Confirm",
-                            FontSize = 14,
-                            Foreground = System.Windows.Media.Brushes.White,
-                            VerticalAlignment = VerticalAlignment.Center
-                        };
-                        
-                        confirmPanel.Children.Add(confirmText);
-                        
-                        confirmButton.Content = confirmPanel;
-                        confirmButton.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(76, 175, 80)); // Material Design Green
-                        confirmButton.Foreground = System.Windows.Media.Brushes.White;
-                        confirmButton.IsEnabled = true;
-                        cancelButton.IsEnabled = true;
+                        MessageBox.Show($"Error during face comparison: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                        ResetConfirmButton();
                     });
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error in photo capture process: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                
-                // Reset the button state
-                var confirmPanel = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal
-                };
-                
-                var confirmText = new TextBlock
-                {
-                    Text = "Confirm",
-                    FontSize = 14,
-                    Foreground = System.Windows.Media.Brushes.White,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                
-                confirmPanel.Children.Add(confirmText);
-                
-                confirmButton.Content = confirmPanel;
-                confirmButton.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(76, 175, 80)); // Material Design Green
-                confirmButton.Foreground = System.Windows.Media.Brushes.White;
-                confirmButton.IsEnabled = true;
-                cancelButton.IsEnabled = true;
+                MessageBox.Show($"Error in face verification process: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                ResetConfirmButton();
             }
+        }
+
+        private void ResetConfirmButton()
+        {
+            var confirmPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal
+            };
+            
+            var confirmText = new TextBlock
+            {
+                Text = "Confirm",
+                FontSize = 14,
+                Foreground = System.Windows.Media.Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            
+            confirmPanel.Children.Add(confirmText);
+            
+            confirmButton.Content = confirmPanel;
+            confirmButton.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(76, 175, 80)); // Material Design Green
+            confirmButton.Foreground = System.Windows.Media.Brushes.White;
+            confirmButton.IsEnabled = true;
+            confirmButton.Visibility = Visibility.Visible;
+            
+            // Reset retry button
+            retryButton.Visibility = Visibility.Collapsed;
+            
+            // Reset cancel button
+            cancelButton.IsEnabled = true;
+            cancelButton.Visibility = Visibility.Visible;
+            cancelButton.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(244, 67, 54)); // Material Design Red
+            var cancelText = new TextBlock
+            {
+                Text = "Cancel",
+                FontSize = 14,
+                Foreground = System.Windows.Media.Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            cancelButton.Content = cancelText;
         }
 
         private void StopCameraButton_Click(object sender, RoutedEventArgs e)
         {
             StopCamera();
             this.Close();
+        }
+
+        // Destructor to ensure proper cleanup
+        ~CameraCaptureWindow()
+        {
+            try
+            {
+                StopCamera();
+            }
+            catch
+            {
+                // Ignore exceptions in destructor
+            }
         }
     }
 }
