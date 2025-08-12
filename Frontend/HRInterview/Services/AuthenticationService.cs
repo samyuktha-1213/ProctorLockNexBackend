@@ -6,6 +6,7 @@ using System.Text.Json;
 using HRInterview.Models;
 using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
+using HRInterview.Config;
 
 namespace HRInterview.Services
 {
@@ -23,8 +24,8 @@ namespace HRInterview.Services
         public AuthenticationService()
         {
             _httpClient = new HttpClient();
-            _baseUrl = "http://127.0.0.1:5000"; // FastAPI backend URL
-            _httpClient.Timeout = TimeSpan.FromSeconds(30);
+            _baseUrl = BackendSettings.BaseUrl; // Use centralized configuration
+            _httpClient.Timeout = TimeSpan.FromSeconds(BackendSettings.TimeoutSeconds);
         }
 
         public class LoginRequest

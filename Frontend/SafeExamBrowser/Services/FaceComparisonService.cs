@@ -8,6 +8,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Interop;
 using System.Runtime.InteropServices;
 using System.Drawing;
+using SafeExamBrowser.Config;
 
 namespace SafeExamBrowser.Services
 {
@@ -20,8 +21,8 @@ namespace SafeExamBrowser.Services
         public FaceComparisonService(AuthenticationService authService = null)
         {
             _httpClient = new HttpClient();
-            _baseUrl = "http://127.0.0.1:5000"; // FastAPI backend URL
-            _httpClient.Timeout = TimeSpan.FromSeconds(30);
+            _baseUrl = BackendSettings.BaseUrl; // Use centralized configuration
+            _httpClient.Timeout = TimeSpan.FromSeconds(BackendSettings.TimeoutSeconds);
             _authService = authService;
         }
 

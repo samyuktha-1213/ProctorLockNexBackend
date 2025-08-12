@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "C:\\Users\\gnc99.LAPTOP-2H4BKH7H\\OneDrive\\Desktop\\ProctorLockExamNex\\Frontend\\SafeExamBrowser\\SafeExamBrowser.csproj": {}
+    "C:\\Users\\gnc99.LAPTOP-2H4BKH7H\\OneDrive\\Desktop\\ProctorLockExamNex-1\\ProctorLockExamNex\\Frontend\\SafeExamBrowser\\SafeExamBrowser.csproj": {}
   },
   "projects": {
-    "C:\\Users\\gnc99.LAPTOP-2H4BKH7H\\OneDrive\\Desktop\\ProctorLockExamNex\\Frontend\\SafeExamBrowser\\SafeExamBrowser.csproj": {
+    "C:\\Users\\gnc99.LAPTOP-2H4BKH7H\\OneDrive\\Desktop\\ProctorLockExamNex-1\\ProctorLockExamNex\\Frontend\\SafeExamBrowser\\SafeExamBrowser.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "C:\\Users\\gnc99.LAPTOP-2H4BKH7H\\OneDrive\\Desktop\\ProctorLockExamNex\\Frontend\\SafeExamBrowser\\SafeExamBrowser.csproj",
+        "projectUniqueName": "C:\\Users\\gnc99.LAPTOP-2H4BKH7H\\OneDrive\\Desktop\\ProctorLockExamNex-1\\ProctorLockExamNex\\Frontend\\SafeExamBrowser\\SafeExamBrowser.csproj",
         "projectName": "SafeExamBrowser",
-        "projectPath": "C:\\Users\\gnc99.LAPTOP-2H4BKH7H\\OneDrive\\Desktop\\ProctorLockExamNex\\Frontend\\SafeExamBrowser\\SafeExamBrowser.csproj",
+        "projectPath": "C:\\Users\\gnc99.LAPTOP-2H4BKH7H\\OneDrive\\Desktop\\ProctorLockExamNex-1\\ProctorLockExamNex\\Frontend\\SafeExamBrowser\\SafeExamBrowser.csproj",
         "packagesPath": "C:\\Users\\gnc99.LAPTOP-2H4BKH7H\\.nuget\\packages\\",
-        "outputPath": "C:\\Users\\gnc99.LAPTOP-2H4BKH7H\\OneDrive\\Desktop\\ProctorLockExamNex\\Frontend\\SafeExamBrowser\\obj\\",
+        "outputPath": "C:\\Users\\gnc99.LAPTOP-2H4BKH7H\\OneDrive\\Desktop\\ProctorLockExamNex-1\\ProctorLockExamNex\\Frontend\\SafeExamBrowser\\obj\\",
         "projectStyle": "PackageReference",
         "fallbackFolders": [
           "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"

@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Linq;
 using System.Threading;
 using SafeExamBrowser.Properties;
+using SafeExamBrowser.Config;
 
 namespace SafeExamBrowser.Services
 {
@@ -24,8 +25,8 @@ namespace SafeExamBrowser.Services
         public CodingService()
         {
             _httpClient = new HttpClient();
-            _baseUrl = "http://127.0.0.1:5000"; // FastAPI backend URL
-            _httpClient.Timeout = TimeSpan.FromSeconds(30);
+            _baseUrl = BackendSettings.BaseUrl; // Use centralized configuration
+            _httpClient.Timeout = TimeSpan.FromSeconds(BackendSettings.TimeoutSeconds);
             _cachedQuestions = new List<BackendCodingQuestion>();
             
             // Load stored authentication data

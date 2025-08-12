@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.IO;
 using System.Net.Http.Headers;
 using System.Collections.Generic;
+using TechnicalInterview111.Config;
 
 namespace TechnicalInterview.Services
 {
@@ -18,7 +19,7 @@ namespace TechnicalInterview.Services
         public VoiceCheckingService(AuthenticationService authService = null)
         {
             _httpClient = new HttpClient();
-            _baseUrl = "http://127.0.0.1:5000"; // FastAPI backend URL
+            _baseUrl = BackendSettings.BaseUrl; // Use centralized configuration
             _httpClient.Timeout = TimeSpan.FromSeconds(60); // Longer timeout for audio processing
             _authService = authService ?? AuthenticationService.SharedInstance;
         }

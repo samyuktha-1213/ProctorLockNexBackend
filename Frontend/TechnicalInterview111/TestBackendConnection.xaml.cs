@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using TechnicalInterview.Services;
+using TechnicalInterview111.Config;
 
 namespace TechnicalInterview
 {
@@ -39,7 +40,7 @@ namespace TechnicalInterview
             }
             catch (Exception ex)
             {
-                resultText.Text = $"❌ Connection failed: {ex.Message}\n\nPlease ensure:\n1. Backend is running on http://127.0.0.1:5000\n2. MongoDB is connected\n3. Environment variables are set";
+                resultText.Text = $"❌ Connection failed: {ex.Message}\n\nPlease ensure:\n1. Backend is running on {BackendSettings.BaseUrl}\n2. MongoDB is connected\n3. Environment variables are set";
             }
         }
 

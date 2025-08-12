@@ -9,6 +9,7 @@ using System.IO;
 using Newtonsoft.Json.Linq;
 using System.Text.Json.Serialization;
 using System.Collections.Generic;
+using SafeExamBrowser.Config;
 
 namespace SafeExamBrowser.Services
 {
@@ -23,7 +24,7 @@ namespace SafeExamBrowser.Services
         {
             _httpClient = new HttpClient();
             // Set the base URL to your backend API
-            _baseUrl = "http://127.0.0.1:5000";
+            _baseUrl = BackendSettings.BaseUrl;
             Console.WriteLine("Initialized AuthenticationService with backend API");
             
             // Load stored authentication data on initialization
