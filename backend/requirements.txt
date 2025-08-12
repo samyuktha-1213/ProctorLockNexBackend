@@ -34,11 +34,11 @@ realtime==2.5.3
 
 # AI and machine learning
 groq==0.30.0
-numpy==2.3.1
+numpy==1.26.4
 scipy==1.16.0
 opencv-python==4.9.0.80
 ultralytics==8.1.28
-mediapipe==0.11.1
+mediapipe==0.10.21
 scikit-image==0.22.0
 deepface==0.0.79
 
@@ -47,7 +47,7 @@ SpeechRecognition==3.14.3
 pydub==0.25.1
 aiofiles==24.1.0
 sounddevice==0.4.6
-noisereduce==3.0.1
+noisereduce==3.0.3
 
 # Image processing
 Pillow==11.0.0

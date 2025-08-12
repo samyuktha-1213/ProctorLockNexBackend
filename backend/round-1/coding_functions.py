@@ -910,7 +910,7 @@ def get_all_questions_from_mongo():
 def get_all_questions_from_api():
     """Get all questions from API"""
     try:
-        response = requests.get('http://localhost:8000/coding/questions')
+        response = requests.get('http://localhost:5000/coding/questions')
         if response.status_code == 200:
             questions = response.json()
             
@@ -1018,7 +1018,7 @@ def generate_test_commands(questions):
         
         # Submit solutions command
         print(f"# Submit solution (replace with your code):")
-        print(f"curl -X POST http://localhost:8000/coding/submissions/submit \\")
+        print(f"curl -X POST http://localhost:5000/coding/submissions/submit \\")
         print(f'  -H "Content-Type: application/json" \\')
         print(f'  -d \'{{"question_id": "{question_id}", "language": "python", "source_code": "# Your solution here"}}\'')
 
