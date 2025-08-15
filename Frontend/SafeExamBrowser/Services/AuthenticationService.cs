@@ -713,6 +713,22 @@ namespace SafeExamBrowser.Services
                 return false;
             }
         }
+
+        public async Task<int> GetUserRoundAsync()
+        {
+            try
+            {
+                var comprehensiveStatus = await GetUserComprehensiveStatusAsync();
+                Console.WriteLine($"GetUserRoundAsync: User is in round {comprehensiveStatus.CurrentRound}");
+                return comprehensiveStatus.CurrentRound;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error getting user round: {ex.Message}");
+                Console.WriteLine($"Stack trace: {ex.StackTrace}");
+                return 1; // Default to Round 1 if there's an error
+            }
+        }
     }
 
     // Class to deserialize the token response

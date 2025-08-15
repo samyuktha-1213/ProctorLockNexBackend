@@ -41,76 +41,7 @@
             </Style.Triggers>
         </Style>
 
-        <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
-            <Setter Property="Background" Value="#F44336"/>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#D32F2F"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- Card Style -->
-        <Style x:Key="CardStyle" TargetType="Border">
-            <Setter Property="Background" Value="White"/>
-            <Setter Property="BorderBrush" Value="#E0E0E0"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="20"/>
-            <Setter Property="Effect">
-                <Setter.Value>
-                    <DropShadowEffect BlurRadius="10" ShadowDepth="1" Opacity="0.1"/>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- ListBox Styles -->
-        <Style TargetType="ListBox">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-        </Style>
-
-        <Style TargetType="ListBoxItem">
-            <Setter Property="Margin" Value="0,4"/>
-            <Setter Property="Padding" Value="15"/>
-            <Setter Property="Background" Value="White"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="border" 
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="#E0E0E0"
-                                BorderThickness="1"
-                                CornerRadius="6"
-                                Margin="{TemplateBinding Margin}"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <EventTrigger RoutedEvent="ListBoxItem.Unloaded">
-                                <BeginStoryboard>
-                                    <Storyboard>
-                                        <DoubleAnimation 
-                                            Storyboard.TargetName="border"
-                                            Storyboard.TargetProperty="Opacity"
-                                            From="1" To="0" Duration="0:0:0.3">
-                                            <DoubleAnimation.EasingFunction>
-                                                <CubicEase EasingMode="EaseOut"/>
-                                            </DoubleAnimation.EasingFunction>
-                                        </DoubleAnimation>
-                                    </Storyboard>
-                                </BeginStoryboard>
-                            </EventTrigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#F5F5F5"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
+        <!-- ListBox Styles - REMOVED: No longer needed (system check removed) -->
 
         <!-- TextBlock Styles -->
         <Style x:Key="HeaderText" TargetType="TextBlock">
@@ -136,27 +67,7 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
 
-        <!-- Modern TextBox Style -->
-        <Style x:Key="ModernTextBox" TargetType="TextBox">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="FontSize" Value="14"/>
-            <Setter Property="Foreground" Value="#37474F"/>
-            <Setter Property="CaretBrush" Value="#2196F3"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TextBox">
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}">
-                            <ScrollViewer x:Name="PART_ContentHost" 
-                                          Margin="{TemplateBinding Padding}"
-                                          VerticalAlignment="Center"/>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+        <!-- Modern TextBox Style - REMOVED: No longer needed (system check removed) -->
     </Window.Resources>
 
     <Grid>
@@ -185,141 +96,10 @@
                      Fill="#E8F5E8" Opacity="0.15"/>
         </Canvas>
         
-        <!-- Pre-Exam Screen -->
-        <Grid x:Name="preExamGrid">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-
-            <!-- Header Section -->
-            <Border Grid.Row="0" Background="#1A237E" Padding="30,10">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,5,0,5">
-                    <Image Source="pack://application:,,,/Assets/ai_proctor_lock_logo.png.jpg" Width="120" Height="120" Margin="0,0,24,0"/>
-                    <StackPanel Orientation="Vertical" VerticalAlignment="Center">
-                            <TextBlock Text="AI ProctorLock" 
-                                   Foreground="White" FontSize="26" FontWeight="Bold" />
-                        <TextBlock Text="System Check" 
-                                   Foreground="#B3E5FC" FontSize="18" Margin="0,5,0,0"/>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-
-            <!-- Main Content -->
-            <Grid Grid.Row="1" Margin="30,20,30,20">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-                    <!-- Info Card -->
-                    <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,20">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
-                                <TextBlock Text="&#xE946;" Style="{StaticResource IconStyle}"/>
-                                <TextBlock Text="System Information" Style="{StaticResource HeaderText}"/>
-                            </StackPanel>
-                            <TextBlock Text="All applications not on the whitelist will be closed before and during the exam. The following applications need to be closed:"
-                                       Foreground="#546E7A" TextWrapping="Wrap"/>
-                            
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Warning Card -->
-                    <Border Grid.Row="1" Background="#FFF3E0" BorderBrush="#FFE0B2" 
-                            BorderThickness="1" CornerRadius="8" Margin="0,0,0,20" Padding="20">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE946;" Style="{StaticResource IconStyle}" Foreground="#FF9800"/>
-                            <TextBlock x:Name="warningMessage" FontWeight="SemiBold" 
-                                       Foreground="#E65100" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Applications Card -->
-                    <Border Grid.Row="2" Style="{StaticResource CardStyle}">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
-                                <TextBlock Text="&#xE8F3;" Style="{StaticResource IconStyle}"/>
-                                <TextBlock Text="Running Applications" Style="{StaticResource SubHeaderText}"/>
-                            </StackPanel>
-
-                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                                <ListBox x:Name="runningAppsList" VerticalAlignment="Stretch">
-                                <ListBox.ItemContainerStyle>
-                                    <Style TargetType="ListBoxItem">
-                                        <Setter Property="Margin" Value="0,4"/>
-                                        <Setter Property="Padding" Value="15"/>
-                                        <Setter Property="Background" Value="White"/>
-                                        <Setter Property="Template">
-                                            <Setter.Value>
-                                                <ControlTemplate TargetType="ListBoxItem">
-                                                    <Border x:Name="border" 
-                                                            Background="{TemplateBinding Background}"
-                                                            BorderBrush="#E0E0E0"
-                                                            BorderThickness="1"
-                                                            CornerRadius="6"
-                                                            Margin="{TemplateBinding Margin}"
-                                                            Padding="{TemplateBinding Padding}">
-                                                        <ContentPresenter/>
-                                                    </Border>
-                                                    <ControlTemplate.Triggers>
-                                                        <EventTrigger RoutedEvent="ListBoxItem.Unloaded">
-                                                            <BeginStoryboard>
-                                                                <Storyboard>
-                                                                    <DoubleAnimation 
-                                                                        Storyboard.TargetName="border"
-                                                                        Storyboard.TargetProperty="Opacity"
-                                                                        From="1" To="0" Duration="0:0:0.3">
-                                                                        <DoubleAnimation.EasingFunction>
-                                                                            <CubicEase EasingMode="EaseOut"/>
-                                                                        </DoubleAnimation.EasingFunction>
-                                                                    </DoubleAnimation>
-                                                                </Storyboard>
-                                                            </BeginStoryboard>
-                                                        </EventTrigger>
-                                                    </ControlTemplate.Triggers>
-                                                </ControlTemplate>
-                                            </Setter.Value>
-                                        </Setter>
-                                        <Style.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter Property="Background" Value="#F5F5F5"/>
-                                            </Trigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </ListBox.ItemContainerStyle>
-                                </ListBox>
-                            </ScrollViewer>
-                        </Grid>
-                    </Border>
-                </Grid>
-
-            <!-- Footer Section -->
-            <Border Grid.Row="2" Background="White" BorderBrush="#E0E0E0" 
-                    BorderThickness="0,1,0,0" Padding="30,20">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="Close All Apps" Style="{StaticResource DangerButton}" 
-                            Width="140" Height="45" Margin="0,0,10,0" 
-                            Click="CloseAllButton_Click"/>
-                    <Button Content="Refresh List" Style="{StaticResource ActionButton}"
-                            Width="130" Height="45" Margin="0,0,10,0" 
-                            Click="RefreshButton_Click"/>
-                    <Button x:Name="startExamButton" Content="Start Exam" 
-                            Style="{StaticResource ActionButton}"
-                            Width="130" Height="45" 
-                            IsEnabled="False" Click="StartExam_Click"/>
-                </StackPanel>
-            </Border>
-        </Grid>
+        <!-- Pre-Exam Screen - REMOVED: System check now handled by SafeExamBrowser -->
 
         <!-- Exam Mode Screen -->
-        <Grid x:Name="examGrid" Visibility="Collapsed">
+        <Grid x:Name="examGrid" Visibility="Visible">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
@@ -389,122 +169,13 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Login Interface -->
-                <StackPanel x:Name="loginStackPanel" Grid.Row="1" Margin="0,10" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Border Style="{StaticResource CardStyle}" 
-                            MaxWidth="400" 
-                            MinHeight="300" 
-                            Padding="30">
-                        <StackPanel>
-                            <TextBlock Text="Technical Interview Login" 
-                                       FontSize="24" 
-                                       FontWeight="Bold" 
-                                       Foreground="#1A237E"
-                                       HorizontalAlignment="Center"
-                                       Margin="0,0,0,20"/>
-                            
-                            <TextBlock Text="Email:" 
-                                       FontSize="14" 
-                                       FontWeight="SemiBold" 
-                                       Foreground="#37474F"
-                                       Margin="0,0,0,5"/>
-                            <TextBox x:Name="emailTextBox" 
-                                     Style="{StaticResource ModernTextBox}"
-                                     Height="40" 
-                                     Margin="0,0,0,15"
-                                     Padding="10,8"
-                                     BorderThickness="1"
-                                     BorderBrush="#E0E0E0"
-                                     Background="White"
-                                     VerticalContentAlignment="Center"/>
-                            
-                            <TextBlock Text="Password:" 
-                                       FontSize="14" 
-                                       FontWeight="SemiBold" 
-                                       Foreground="#37474F"
-                                       Margin="0,0,0,5"/>
-                            <PasswordBox x:Name="passwordBox" 
-                                         Height="40" 
-                                         Margin="0,0,0,20"
-                                         Padding="10,8"
-                                         BorderThickness="1"
-                                         BorderBrush="#E0E0E0"
-                                         Background="White"
-                                         VerticalContentAlignment="Center"/>
-                            
-                            <Button x:Name="loginButton"
-                                    Content="Sign In"
-                                    Style="{StaticResource ActionButton}"
-                                    Height="45"
-                                    FontSize="16"
-                                    FontWeight="SemiBold"
-                                    Click="LoginButton_Click"
-                                    Margin="0,10,0,0"/>
-                            
-                            <TextBlock x:Name="loginStatusText"
-                                       Text=""
-                                       FontSize="12"
-                                       Foreground="#F44336"
-                                       HorizontalAlignment="Center"
-                                       Margin="0,10,0,0"
-                                       Visibility="Collapsed"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
+                <!-- Login Interface - REMOVED: Now handled by SafeExamBrowser -->
 
-                <!-- Camera Capture Overlay -->
-                <Border x:Name="cameraOverlay"
-                        Grid.Row="1"
-                        Background="#80000000"
-                        Visibility="Collapsed">
-                    <Border Style="{StaticResource CardStyle}"
-                            MaxWidth="500"
-                            MaxHeight="400"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Background="White">
-                        <StackPanel>
-                            <TextBlock Text="Photo Verification" 
-                                       FontSize="20" 
-                                       FontWeight="Bold" 
-                                       Foreground="#1A237E"
-                                       HorizontalAlignment="Center"
-                                       Margin="0,0,0,15"/>
-                            
-                            <Border Background="#F8F9FA" 
-                                    CornerRadius="8" 
-                                    BorderBrush="#E0E0E0" 
-                                    BorderThickness="1"
-                                    Height="200"
-                                    Margin="0,0,0,15">
-                                <Image x:Name="cameraPreviewImage" 
-                                       Stretch="Uniform"
-                                       RenderOptions.BitmapScalingMode="HighQuality"/>
-                            </Border>
-                            
-                            <StackPanel Orientation="Horizontal" 
-                                        HorizontalAlignment="Center">
-                                <Button x:Name="capturePhotoButton"
-                                        Content="Capture Photo"
-                                        Style="{StaticResource ActionButton}"
-                                        Height="35"
-                                        FontSize="14"
-                                        Click="CapturePhotoButton_Click"
-                                        Margin="0,0,10,0"/>
-                                <Button x:Name="cancelCaptureButton"
-                                        Content="Cancel"
-                                        Style="{StaticResource DangerButton}"
-                                        Height="35"
-                                        FontSize="14"
-                                        Click="CancelCaptureButton_Click"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-                </Border>
+                <!-- Camera Capture Overlay - REMOVED: Now handled by SafeExamBrowser -->
 
-                <!-- Direct Technical Interview Interface -->
+                <!-- Direct Technical Interview Interface
                 <StackPanel x:Name="interviewStackPanel" Grid.Row="1" Margin="0,10" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <!-- Technical Interview Interface -->
+                    Technical Interview Interface
                     <Border x:Name="technicalInterviewContainer"
                             Style="{StaticResource CardStyle}"
                             Margin="0"
@@ -541,7 +212,7 @@
                                     HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Border>
-                </StackPanel>
+                </StackPanel> -->
             </Grid>
 
             <!-- Admin Section at Bottom - COMMENTED OUT -->

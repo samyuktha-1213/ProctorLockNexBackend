@@ -41,8 +41,8 @@ namespace SafeExamBrowser
             "devenv", "vshost", "MSBuild", "ServiceHub", "PerfWatson2","Cursor", "dotnet","Code",
             // Database tools
             "MongoDBCompass",
-            // Technical Interview application
-            "SafeExamBrowser","TechnicalInterview", "TechnicalInterview111"
+            // All exam applications - these will be allowed to run globally
+            "SafeExamBrowser", "TechnicalInterview", "TechnicalInterview111", "HRInterview"
             
             // Our own process - will be filled in at runtime
             // "SafeExamBrowser" or actual executable name
@@ -990,345 +990,43 @@ namespace SafeExamBrowser
                     var userId = _authService.GetCurrentUserId();
                     var token = _authService.GetCurrentToken();
                     
-                    // Check if user should be redirected to technical interview (Round 2)
-                    try
+                                         // Set up exam mode first
+                     examModeActive = true;
+                     
+                     // Pass AuthenticationService to ExamPage
+                     ExamPage.SetAuthenticationService(_authService);
+                     
+                     // Show camera capture for face verification
+                     // User round checking will happen AFTER successful face comparison
                     {
-                        bool shouldRedirectToTechnicalInterview = await _authService.ShouldRedirectToTechnicalInterviewAsync();
-                        
-                        if (shouldRedirectToTechnicalInterview)
+                        // Show the camera window immediately after successful login
+                        if (OperatingSystem.IsWindows())
                         {
-                            Console.WriteLine("User has cleared Round 1. Redirecting to Technical Interview (Round 2)...");
+                            // Check if a camera window is already open
+                            if (_currentCameraWindow != null && _currentCameraWindow.IsVisible)
+                            {
+                                // Bring existing window to front
+                                _currentCameraWindow.Activate();
+                                _currentCameraWindow.Focus();
+                                return;
+                            }
+
+                            _currentCameraWindow = new CameraCaptureWindow(email, _authService);
+                            _currentCameraWindow.Owner = this;
+                            _currentCameraWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen; // Center the window
                             
-                            // Show message to user
-                            MessageBox.Show(
-                                "You have successfully cleared Round 1! Redirecting to Technical Interview (Round 2). The interview will start automatically.",
-                                "Round 1 Completed",
-                                MessageBoxButton.OK,
-                                MessageBoxImage.Information
-                            );
+                            // Handle window closing to clear the reference
+                            _currentCameraWindow.Closed += (s, args) => _currentCameraWindow = null;
                             
-                            // Launch TechnicalInterview111 and make it visible
-                            try
-                            {
-                                string directPath = @"../TechnicalInterview111/bin/Debug/net8.0-windows/TechnicalInterview.exe";
-                                
-                                if (File.Exists(directPath))
-                                {
-                                                        Console.WriteLine($"Launching TechnicalInterview111: {directPath}");
-                    
-                    var startInfo = new ProcessStartInfo
-                    {
-                        FileName = directPath,
-                        UseShellExecute = true,
-                        Arguments = "--from-safebrowser",
-                        WindowStyle = ProcessWindowStyle.Normal
-                    };
-                    
-                    Console.WriteLine($"Process start info: FileName={startInfo.FileName}, Arguments={startInfo.Arguments}, UseShellExecute={startInfo.UseShellExecute}");
-                    var process = Process.Start(startInfo);
-                                    
-                                    if (process != null)
-                                    {
-                                        Console.WriteLine($"TechnicalInterview111 launched with ID: {process.Id}");
-                                        
-                                        // Wait for the application to start and become visible
-                                        await Task.Delay(5000);
-                                        
-                                        // Check if the process is still running
-                                        if (!process.HasExited)
-                                        {
-                                            Console.WriteLine("TechnicalInterview111 is running. Making it visible...");
-                                            
-                                            // Try to bring the window to front and make it visible
-                                            try
-                                            {
-                                                var processes = Process.GetProcessesByName("TechnicalInterview");
-                                                foreach (var proc in processes)
-                                                {
-                                                    if (proc.Id == process.Id)
-                                                    {
-                                                        // Make sure the window is visible and bring it to front
-                                                        if (proc.MainWindowHandle != IntPtr.Zero)
-                                                        {
-                                                            SetForegroundWindow(proc.MainWindowHandle);
-                                                            Console.WriteLine($"Brought TechnicalInterview window to front: {proc.MainWindowHandle}");
-                                                        }
-                                                        else
-                                                        {
-                                                            Console.WriteLine("TechnicalInterview window handle is zero - window may not be visible yet");
-                                                        }
-                                        break;
-                                    }
-                                                }
-                                            }
-                                            catch (Exception ex)
-                                            {
-                                                Console.WriteLine($"Error bringing window to front: {ex.Message}");
-                                            }
-                                            
-                                            // Don't show any message - just let TechnicalInterview111 take over
-                                            // The TechnicalInterview111 should automatically start the interview
-                                            
-                                            // Force the TechnicalInterview111 window to be visible
-                                            try
-                                            {
-                                                var processes = Process.GetProcessesByName("TechnicalInterview");
-                                                foreach (var proc in processes)
-                                                {
-                                                    if (proc.Id == process.Id)
-                                                    {
-                                                        // Force the window to be visible
-                                                        SetWindowPos(proc.MainWindowHandle, 
-                                                                   (IntPtr)HWND_TOPMOST, 
-                                                                   0, 0, 0, 0, 
-                                                                   SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                                                        Console.WriteLine("Forced TechnicalInterview window to be visible");
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                            catch (Exception ex)
-                                            {
-                                                Console.WriteLine($"Error forcing window visibility: {ex.Message}");
-                                            }
-                                            
-                                            return;
-                                        }
-                                        else
-                                        {
-                                            Console.WriteLine("TechnicalInterview111 process exited unexpectedly");
-                                            MessageBox.Show(
-                                                "TechnicalInterview111 process exited unexpectedly. Please try again.",
-                                                "Process Exited",
-                                                MessageBoxButton.OK,
-                                                MessageBoxImage.Warning
-                                            );
-                                        }
-                                    }
-                                    else
-                                    {
-                                        Console.WriteLine("Failed to launch TechnicalInterview111");
-                                        MessageBox.Show(
-                                            "Failed to launch TechnicalInterview111. Please try again.",
-                                            "Launch Failed",
-                                            MessageBoxButton.OK,
-                                            MessageBoxImage.Error
-                                        );
-                                    }
-                                }
-                                else
-                                {
-                                    Console.WriteLine($"TechnicalInterview111 not found at: {directPath}");
-                                    MessageBox.Show(
-                                        "TechnicalInterview111 application not found. Please contact administrator.",
-                                        "Application Not Found",
-                                        MessageBoxButton.OK,
-                                        MessageBoxImage.Warning
-                                    );
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                Console.WriteLine($"Error launching TechnicalInterview111: {ex.Message}");
-                                MessageBox.Show(
-                                    $"Error launching TechnicalInterview111: {ex.Message}",
-                                    "Launch Error",
-                                    MessageBoxButton.OK,
-                                    MessageBoxImage.Error
-                                );
-                            }
-                            
-                            // Launch TechnicalInterview111 application
-                            try
-                            {
-                                // Use the direct path that we know exists
-                                string technicalInterviewPath = @"../TechnicalInterview111/bin/Debug/net8.0-windows/TechnicalInterview.exe";
-                                
-                                if (!File.Exists(technicalInterviewPath))
-                                {
-                                    Console.WriteLine($"TechnicalInterview.exe not found at: {technicalInterviewPath}");
-                                    MessageBox.Show("Technical Interview application not found. Please contact administrator.", "Application Not Found", MessageBoxButton.OK, MessageBoxImage.Warning);
-                                    return;
-                                }
-                                
-                                Console.WriteLine($"Found TechnicalInterview.exe at: {technicalInterviewPath}");
-                                
-                                // Launch Technical Interview
-                                    Console.WriteLine($"Launching Technical Interview from: {technicalInterviewPath}");
-                                    
-                                try
-                                {
-                                    var startInfo = new ProcessStartInfo
-                                    {
-                                        FileName = technicalInterviewPath,
-                                        UseShellExecute = true,
-                                        Arguments = "--from-safebrowser"
-                                        // This argument indicates the user has cleared Round 1 and should start interview automatically
-                                    };
-                                    
-                                    var process = Process.Start(startInfo);
-                                    
-                                    if (process != null)
-                                    {
-                                        Console.WriteLine($"Technical Interview process started successfully with ID: {process.Id}");
-                                        
-                                        // Wait a moment to ensure the process starts properly
-                                        await Task.Delay(3000);
-                                        
-                                        // Check if the process is still running
-                                        if (!process.HasExited)
-                                        {
-                                            Console.WriteLine("Technical Interview process is running successfully.");
-                                            
-                                            // Try to bring the TechnicalInterview111 window to front
-                                            try
-                                            {
-                                                // Find the TechnicalInterview111 window and bring it to front
-                                                var processes = Process.GetProcessesByName("TechnicalInterview");
-                                                if (processes.Length > 0)
-                                                {
-                                                    foreach (var proc in processes)
-                                                    {
-                                                        if (proc.Id == process.Id)
-                                                        {
-                                                            // Bring the window to front
-                                                            SetForegroundWindow(proc.MainWindowHandle);
-                                                            Console.WriteLine($"Brought TechnicalInterview window to front: {proc.MainWindowHandle}");
-                                                            break;
-                                                        }
-                                                    }
-                                }
-                                else
-                                {
-                                                    Console.WriteLine("No TechnicalInterview processes found");
-                                                }
-                                            }
-                                            catch (Exception ex)
-                                            {
-                                                Console.WriteLine($"Error bringing window to front: {ex.Message}");
-                                            }
-                                            
-                                            // Wait a bit more to ensure the interview starts
-                                            await Task.Delay(2000);
-                                            
-                                            // Check if the process is still running
-                                            if (!process.HasExited)
-                                            {
-                                                Console.WriteLine("Technical Interview is running and should be visible now.");
-                                                // Don't show message - just let TechnicalInterview111 take over
-                                                // The TechnicalInterview111 should automatically start the interview
-                                                return;
-                                            }
-                                            else
-                                            {
-                                                Console.WriteLine("Technical Interview process exited unexpectedly.");
-                                    MessageBox.Show(
-                                                    "Technical Interview application started but closed unexpectedly. Please try again.",
-                                                    "Process Exited",
-                                        MessageBoxButton.OK,
-                                        MessageBoxImage.Warning
-                                                );
-                                                return;
-                                            }
-                                        }
-                                        else
-                                        {
-                                            Console.WriteLine("Technical Interview process exited unexpectedly.");
-                                            MessageBox.Show(
-                                                "Technical Interview application started but closed unexpectedly. Please try again or contact administrator.",
-                                                "Process Exited",
-                                                MessageBoxButton.OK,
-                                                MessageBoxImage.Warning
-                                            );
-                                            // Don't close SafeExamBrowser if TechnicalInterview111 fails
-                                            return;
-                                        }
-                                    }
-                                    else
-                                    {
-                                        Console.WriteLine("Failed to start Technical Interview process");
-                                        MessageBox.Show(
-                                            "Failed to start Technical Interview application. Please contact administrator.",
-                                            "Launch Failed",
-                                            MessageBoxButton.OK,
-                                            MessageBoxImage.Error
-                                        );
-                                    }
-                                }
-                                catch (Exception processEx)
-                                {
-                                    Console.WriteLine($"Error starting Technical Interview process: {processEx.Message}");
-                                    Console.WriteLine($"Stack trace: {processEx.StackTrace}");
-                                    MessageBox.Show(
-                                        $"Error starting Technical Interview: {processEx.Message}",
-                                        "Process Start Error",
-                                        MessageBoxButton.OK,
-                                        MessageBoxImage.Error
-                                    );
-                                }
-                            }
-                            catch (Exception launchEx)
-                            {
-                                Console.WriteLine($"Error launching Technical Interview: {launchEx.Message}");
-                                Console.WriteLine($"Stack trace: {launchEx.StackTrace}");
-                                MessageBox.Show(
-                                    $"Error launching Technical Interview: {launchEx.Message}",
-                                    "Launch Error",
-                                    MessageBoxButton.OK,
-                                    MessageBoxImage.Error
-                                );
-                            }
+                            _currentCameraWindow.Show();
                         }
                         else
                         {
-                            Console.WriteLine("User has not cleared Round 1. Proceeding with Round 1 exams.");
-                            
-                            // Check user's exam status for Round 1
-                            var examStatus = await _authService.GetUserExamStatusAsync();
-                            Console.WriteLine($"Login: User exam status - Started: {examStatus.exam_started}, Current Section: {examStatus.current_section}");
-                            
-                            // Pass AuthenticationService to ExamPage
-                            ExamPage.SetAuthenticationService(_authService);
-
-                            // Set up exam mode first
-                            examModeActive = true;
+                            MessageBox.Show("Camera capture is only supported on Windows.", 
+                                          "Platform Not Supported", 
+                                          MessageBoxButton.OK, 
+                                          MessageBoxImage.Warning);
                         }
-                    }
-                    catch (Exception statusEx)
-                    {
-                        Console.WriteLine($"Warning: Could not check user status: {statusEx.Message}");
-                        // Continue with default behavior if status check fails
-                        ExamPage.SetAuthenticationService(_authService);
-                        examModeActive = true;
-                    }
-                    
-                    // Show the camera window immediately after successful login
-                    if (OperatingSystem.IsWindows())
-                    {
-                        // Check if a camera window is already open
-                        if (_currentCameraWindow != null && _currentCameraWindow.IsVisible)
-                        {
-                            // Bring existing window to front
-                            _currentCameraWindow.Activate();
-                            _currentCameraWindow.Focus();
-                            return;
-                        }
-
-                        _currentCameraWindow = new CameraCaptureWindow(email, _authService);
-                        _currentCameraWindow.Owner = this;
-                        _currentCameraWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen; // Center the window
-                        
-                        // Handle window closing to clear the reference
-                        _currentCameraWindow.Closed += (s, args) => _currentCameraWindow = null;
-                        
-                        _currentCameraWindow.Show();
-                    }
-                    else
-                    {
-                        MessageBox.Show("Camera capture is only supported on Windows.", 
-                                      "Platform Not Supported", 
-                                      MessageBoxButton.OK, 
-                                      MessageBoxImage.Warning);
                     }
 
                     // Move exam mode setup to background to avoid blocking UI
@@ -1817,7 +1515,7 @@ namespace SafeExamBrowser
         {
             try
             {
-                string directPath = @"../TechnicalInterview111/bin/Debug/net8.0-windows/TechnicalInterview.exe";
+                string directPath = @"..\TechnicalInterview111\bin\Debug\net8.0-windows\TechnicalInterview.exe";
                 
                 if (File.Exists(directPath))
                 {
@@ -1857,12 +1555,127 @@ namespace SafeExamBrowser
             }
         }
 
+        // Helper method to launch applications with proper error handling
+        private async Task LaunchApplicationAsync(string folderName, string processName, string arguments)
+        {
+            try
+            {
+                string appPath = $@"..\{folderName}\bin\Debug\net8.0-windows\{processName}.exe";
+                
+                if (!File.Exists(appPath))
+                {
+                    Console.WriteLine($"Application not found at: {appPath}");
+                    MessageBox.Show(
+                        $"{processName} application not found. Please contact administrator.",
+                        "Application Not Found",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning
+                    );
+                    return;
+                }
+                
+                Console.WriteLine($"Launching {processName} from: {appPath}");
+                
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = appPath,
+                    UseShellExecute = true,
+                    Arguments = arguments,
+                    WindowStyle = ProcessWindowStyle.Normal
+                };
+                
+                var process = Process.Start(startInfo);
+                
+                if (process != null)
+                {
+                    Console.WriteLine($"{processName} process started successfully with ID: {process.Id}");
+                    
+                    // Wait for the application to start
+                    await Task.Delay(3000);
+                    
+                    if (!process.HasExited)
+                    {
+                        Console.WriteLine($"{processName} is running successfully.");
+                        
+                        // Try to bring the window to front
+                        try
+                        {
+                            var processes = Process.GetProcessesByName(processName);
+                            foreach (var proc in processes)
+                            {
+                                if (proc.Id == process.Id && proc.MainWindowHandle != IntPtr.Zero)
+                                {
+                                    SetForegroundWindow(proc.MainWindowHandle);
+                                    Console.WriteLine($"Brought {processName} window to front: {proc.MainWindowHandle}");
+                                    break;
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"Error bringing {processName} window to front: {ex.Message}");
+                        }
+                        
+                        // Wait a bit more to ensure the application is fully loaded
+                        await Task.Delay(2000);
+                        
+                        if (!process.HasExited)
+                        {
+                            Console.WriteLine($"{processName} is running and should be visible now.");
+                            return;
+                        }
+                        else
+                        {
+                            Console.WriteLine($"{processName} process exited unexpectedly.");
+                            MessageBox.Show(
+                                $"{processName} application started but closed unexpectedly. Please try again.",
+                                "Process Exited",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Warning
+                            );
+                        }
+                    }
+                    else
+                    {
+                        Console.WriteLine($"{processName} process exited unexpectedly.");
+                        MessageBox.Show(
+                            $"{processName} application started but closed unexpectedly. Please try again or contact administrator.",
+                            "Process Exited",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning
+                        );
+                    }
+                }
+                else
+                {
+                    Console.WriteLine($"Failed to start {processName} process");
+                    MessageBox.Show(
+                        $"Failed to start {processName} application. Please contact administrator.",
+                        "Launch Failed",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error
+                    );
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error launching {processName}: {ex.Message}");
+                Console.WriteLine($"Stack trace: {ex.StackTrace}");
+                MessageBox.Show(
+                    $"Error launching {processName}: {ex.Message}",
+                    "Launch Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error
+                );
+            }
+        }
+
         // Simple method to test TechnicalInterview111 launch - call this from anywhere
         public static void TestLaunchTechnicalInterview()
         {
             try
             {
-                string directPath = @"../TechnicalInterview111/bin/Debug/net8.0-windows/TechnicalInterview.exe";
+                string directPath = @"..\TechnicalInterview111\bin\Debug\net8.0-windows\TechnicalInterview.exe";
                 
                 if (File.Exists(directPath))
                 {

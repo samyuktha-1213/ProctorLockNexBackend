@@ -12,6 +12,7 @@ using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading.Tasks;
+using System.Diagnostics;
 using SafeExamBrowser.Services;
 
 namespace SafeExamBrowser
@@ -27,6 +28,9 @@ namespace SafeExamBrowser
         private AuthenticationService _authService;
         private int retryCount = 0;
         private const int MAX_RETRY_ATTEMPTS = 5;
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
 
         public CameraCaptureWindow(string username, AuthenticationService authService)
         {
@@ -260,7 +264,7 @@ namespace SafeExamBrowser
             }
         }
 
-        private void StartExam_Click(object sender, RoutedEventArgs e)
+        private async void StartExam_Click(object sender, RoutedEventArgs e)
         {
             try
             {
@@ -270,11 +274,68 @@ namespace SafeExamBrowser
                 // Stop camera first
                 StopCamera();
 
-                // Now show the instruction page
-                Console.WriteLine($"CameraCaptureWindow.StartExam_Click: Creating InstructionPage...");
-                var instructionPage = new InstructionPage(false, "user", _authService);
-                instructionPage.Show();
-                this.Close();
+                // Check which round the user should be directed to AFTER successful face comparison
+                try
+                {
+                    var userRound = await _authService.GetUserRoundAsync();
+                    Console.WriteLine($"CameraCaptureWindow.StartExam_Click: User is in round: {userRound}");
+                    
+                    if (userRound == 2) // Technical Interview
+                    {
+                        Console.WriteLine("User should proceed to Technical Interview (Round 2)...");
+                        
+                        // Show message to user
+                        MessageBox.Show(
+                            "You have successfully cleared Round 1! Redirecting to Technical Interview (Round 2).",
+                            "Round 1 Completed",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information
+                        );
+                        
+                        // Launch TechnicalInterview111 starting from instruction page
+                        await LaunchApplicationAsync("TechnicalInterview111", "TechnicalInterview", $"--from-safebrowser --start-instruction --username {username}");
+                        this.Close();
+                    }
+                    else if (userRound == 3) // HR Interview
+                    {
+                        Console.WriteLine("User should proceed to HR Interview (Round 3)...");
+                        
+                        // Show message to user
+                        MessageBox.Show(
+                            "You have successfully cleared Round 2! Redirecting to HR Interview (Round 3).",
+                            "Round 2 Completed",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information
+                        );
+                        
+                        // Launch HRInterview starting from instruction page
+                        await LaunchApplicationAsync("HRInterview", "HRInterview", $"--from-safebrowser --start-instruction --username {username}");
+                        this.Close();
+                    }
+                    else
+                    {
+                        Console.WriteLine("User should proceed with Round 1 exams.");
+                        
+                        // Check user's exam status for Round 1
+                        var examStatus = await _authService.GetUserExamStatusAsync();
+                        Console.WriteLine($"CameraCaptureWindow.StartExam_Click: User exam status - Started: {examStatus.exam_started}, Current Section: {examStatus.current_section}");
+                        
+                        // Show the instruction page for Round 1
+                        Console.WriteLine($"CameraCaptureWindow.StartExam_Click: Creating InstructionPage...");
+                        var instructionPage = new InstructionPage(false, "user", _authService);
+                        instructionPage.Show();
+                        this.Close();
+                    }
+                }
+                catch (Exception statusEx)
+                {
+                    Console.WriteLine($"Warning: Could not check user round: {statusEx.Message}");
+                    // Continue with default behavior if status check fails
+                    Console.WriteLine($"CameraCaptureWindow.StartExam_Click: Creating InstructionPage...");
+                    var instructionPage = new InstructionPage(false, "user", _authService);
+                    instructionPage.Show();
+                    this.Close();
+                }
             }
             catch (Exception ex)
             {
@@ -556,6 +617,121 @@ namespace SafeExamBrowser
             {
                 MessageBox.Show($"Error in face verification process: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
                 ResetConfirmButton();
+            }
+        }
+
+        // Helper method to launch applications with proper error handling
+        private async Task LaunchApplicationAsync(string folderName, string processName, string arguments)
+        {
+            try
+            {
+                string appPath = $@"..\{folderName}\bin\Debug\net8.0-windows\{processName}.exe";
+                
+                if (!File.Exists(appPath))
+                {
+                    Console.WriteLine($"Application not found at: {appPath}");
+                    MessageBox.Show(
+                        $"{processName} application not found. Please contact administrator.",
+                        "Application Not Found",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning
+                    );
+                    return;
+                }
+                
+                Console.WriteLine($"Launching {processName} from: {appPath}");
+                
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = appPath,
+                    UseShellExecute = true,
+                    Arguments = arguments,
+                    WindowStyle = ProcessWindowStyle.Normal
+                };
+                
+                var process = Process.Start(startInfo);
+                
+                if (process != null)
+                {
+                    Console.WriteLine($"{processName} process started successfully with ID: {process.Id}");
+                    
+                    // Wait for the application to start
+                    await Task.Delay(3000);
+                    
+                    if (!process.HasExited)
+                    {
+                        Console.WriteLine($"{processName} is running successfully.");
+                        
+                        // Try to bring the window to front
+                        try
+                        {
+                            var processes = Process.GetProcessesByName(processName);
+                            foreach (var proc in processes)
+                            {
+                                if (proc.Id == process.Id && proc.MainWindowHandle != IntPtr.Zero)
+                                {
+                                    SetForegroundWindow(proc.MainWindowHandle);
+                                    Console.WriteLine($"Brought {processName} window to front: {proc.MainWindowHandle}");
+                                    break;
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"Error bringing {processName} window to front: {ex.Message}");
+                        }
+                        
+                        // Wait a bit more to ensure the application is fully loaded
+                        await Task.Delay(2000);
+                        
+                        if (!process.HasExited)
+                        {
+                            Console.WriteLine($"{processName} is running and should be visible now.");
+                            return;
+                        }
+                        else
+                        {
+                            Console.WriteLine($"{processName} process exited unexpectedly.");
+                            MessageBox.Show(
+                                $"{processName} application started but closed unexpectedly. Please try again.",
+                                "Process Exited",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Warning
+                            );
+                        }
+                    }
+                    else
+                    {
+                        Console.WriteLine($"{processName} process exited unexpectedly.");
+                        MessageBox.Show(
+                            $"{processName} application started but closed unexpectedly. Please try again or contact administrator.",
+                            "Process Exited",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning
+                        );
+                    }
+                }
+                else
+                {
+                    Console.WriteLine($"Failed to start {processName} process");
+                    MessageBox.Show(
+                        $"Failed to start {processName} application. Please contact administrator.",
+                        "Launch Failed",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error
+                    );
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error launching {processName}: {ex.Message}");
+                Console.WriteLine($"Stack trace: {ex.StackTrace}");
+                MessageBox.Show(
+                    $"Error launching {processName}: {ex.Message}",
+                    "Launch Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error
+                );
             }
         }
 

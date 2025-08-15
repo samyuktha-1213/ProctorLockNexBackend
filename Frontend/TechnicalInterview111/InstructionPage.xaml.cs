@@ -126,6 +126,31 @@ namespace TechnicalInterview
         {
             try
             {
+                // Check if this instruction page was launched from SafeExamBrowser
+                if (this.Tag?.ToString() == "launched-from-safebrowser")
+                {
+                    // When launched from SafeExamBrowser, go directly to voice check
+                    // Clean up resources
+                    CleanupResources();
+
+                    // Create the voice clarity check page first
+                    var voiceCheckPage = new VoiceClarityCheckPage(username, _authService);
+                    
+                    // Minimize the main TechnicalInterview111 window
+                    if (this.Owner != null)
+                    {
+                        this.Owner.WindowState = WindowState.Minimized;
+                        this.Owner.ShowInTaskbar = false;
+                    }
+                    
+                    // Show the new window
+                    voiceCheckPage.Show();
+
+                    // Close this window after showing the new one
+                    this.Close();
+                    return;
+                }
+
                 // Check if camera is available
                 if (!cameraAccessCheckbox.IsChecked ?? false)
                 {
@@ -151,22 +176,7 @@ namespace TechnicalInterview
                 }
 
                 // Clean up resources
-                if (videoSource != null)
-                {
-                    if (videoSource.IsRunning)
-                    {
-                        videoSource.SignalToStop();
-                        videoSource.WaitForStop();
-                        videoSource.NewFrame -= VideoSource_NewFrame;
-                    }
-                    videoSource = null;
-                }
-
-                if (waveIn != null)
-                {
-                    waveIn.Dispose();
-                    waveIn = null;
-                }
+                CleanupResources();
 
                 // Create the voice clarity check page first
                 var voiceClarityCheckPage = new VoiceClarityCheckPage(username, _authService);
@@ -181,6 +191,26 @@ namespace TechnicalInterview
             {
                 MessageBox.Show($"Error starting interview: {ex.Message}\n\nPlease restart the application.", 
                               "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void CleanupResources()
+        {
+            if (videoSource != null)
+            {
+                if (videoSource.IsRunning)
+                {
+                    videoSource.SignalToStop();
+                    videoSource.WaitForStop();
+                    videoSource.NewFrame -= VideoSource_NewFrame;
+                }
+                videoSource = null;
+            }
+
+            if (waveIn != null)
+            {
+                waveIn.Dispose();
+                waveIn = null;
             }
         }
 

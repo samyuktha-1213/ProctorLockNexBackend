@@ -180,12 +180,40 @@ async def verify_coding_answers(user_id: str, background_tasks: BackgroundTasks,
         coding_status_existing = round_1.get("coding")
         
         if coding_status_existing == "completed":
-            logger.info(f"⚠️ Coding evaluation already completed for user {user_id}. Skipping evaluation but will send email.")
+            logger.info(f"⚠️ Coding evaluation already completed for user {user_id}. Checking Round 2 slot assignment.")
             
             # Get existing results for email
             coding_status = round_1.get("coding_status", "unknown")
             user_email = user_profile.get("email")
             user_name = user_profile.get("name", user_profile.get("email", user_id))
+            
+            # Check if all Round 1 sections are completed and determine overall status
+            aptitude_status_val = round_1.get("aptitude_status")
+            technical_status_val = round_1.get("technical_status")
+            coding_status_val = round_1.get("coding_status")
+            
+            if aptitude_status_val == "pass" and technical_status_val == "pass" and coding_status_val == "pass":
+                round1_status = "pass"
+            else:
+                round1_status = "fail"
+            
+            completed_sections = [round_1.get("aptitude"), round_1.get("technical"), round_1.get("coding")]
+            if all(s == "completed" for s in completed_sections):
+                round1_progress = "completed"
+            else:
+                round1_progress = "ongoing"
+            
+            # Check if Round 2 slot assignment is needed
+            round2_slot_assigned = False
+            if round1_progress == "completed" and round1_status == "pass":
+                # Check if user already has Round 2 slot
+                if not user_profile.get("round2"):
+                    logger.info(f"User {user_id} passed Round 1 but has no Round 2 slot. Assigning slot.")
+                    # Process Round 1 completion in background (assign Round 2 slot and send email)
+                    background_tasks.add_task(process_round1_completion, user_id, round1_status)
+                    round2_slot_assigned = True
+                else:
+                    logger.info(f"User {user_id} already has Round 2 slot assigned.")
             
             # Send email with existing results
             if user_email and user_name:
@@ -211,7 +239,10 @@ async def verify_coding_answers(user_id: str, background_tasks: BackgroundTasks,
                 "message": "Coding evaluation already completed",
                 "user_id": user_id,
                 "coding_status": coding_status,
-                "note": "Evaluation was already performed previously, email sent with existing results"
+                "round_1_status": round1_status,
+                "round_1_progress": round1_progress,
+                "round2_slot_assigned": round2_slot_assigned,
+                "note": "Evaluation was already performed previously, checked Round 2 slot assignment"
             }
         
         user_questions = await user_coding_questions_collection.find_one({"userId": user_id})

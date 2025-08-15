@@ -40,7 +40,9 @@ opencv-python==4.9.0.80
 ultralytics==8.1.28
 mediapipe==0.10.21
 scikit-image==0.22.0
-deepface==0.0.79
+tensorflow==2.15.0
+deepface==0.0.75
+huggingface-hub==0.24.0
 
 # Audio processing
 SpeechRecognition==3.14.3
