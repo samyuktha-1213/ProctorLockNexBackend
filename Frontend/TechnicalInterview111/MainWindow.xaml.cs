@@ -27,9 +27,7 @@ namespace TechnicalInterview
 
         // Process whitelist - REMOVED: System check now handled by SafeExamBrowser
 
-        // Background periodic checking
-        private DispatcherTimer examTimer;
-        private bool examModeActive = false;
+        // Background periodic checking - REMOVED: Exam grid removed, creating blank slate
 
         // Import necessary Windows API functions
         [DllImport("user32.dll")]
@@ -97,12 +95,7 @@ namespace TechnicalInterview
             InitializeComponent();
             // AuthenticationService initialization removed - now handled by SafeExamBrowser
 
-            // Initialize exam timer
-            examTimer = new DispatcherTimer
-            {
-                Interval = TimeSpan.FromSeconds(1)
-            };
-            examTimer.Tick += ExamTimer_Tick;
+            // Exam timer initialization - REMOVED: Exam grid removed, creating blank slate
 
             // this.Closing += (s, e) => cameraControl.StopCamera();
 
@@ -119,46 +112,50 @@ namespace TechnicalInterview
                 });
             };
 
-            this.Loaded += MainWindow_Loaded;
-            this.PreviewKeyDown += MainWindow_PreviewKeyDown;
             this.SourceInitialized += MainWindow_SourceInitialized;
+            
+            // Add Loaded event to immediately launch instruction page when launched from SafeExamBrowser
+            this.Loaded += MainWindow_Loaded;
         }
 
         private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            // Set up the window hook for hotkey registration
-            _source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
-            _source.AddHook(HwndHook);
-
-            // Register Alt+Tab hotkey
-            RegisterHotKey(_source.Handle, HOTKEY_ID, MOD_ALT, VK_TAB);
-
-            // Validate launch token and proceed accordingly
-            if (!ValidateLaunchToken())
+            try
             {
-                Console.WriteLine("Invalid launch token. Application will shutdown.");
-                Application.Current.Shutdown();
-                return;
-            }
+                // Validate launch token and proceed accordingly
+                if (!ValidateLaunchToken())
+                {
+                    Console.WriteLine("Invalid launch token. Application will shutdown.");
+                    Application.Current.Shutdown();
+                    return;
+                }
 
-            // Extract username from command line arguments
-            string username = ExtractUsernameFromArgs();
-            
-            if (string.IsNullOrEmpty(username))
+                // Extract username from command line arguments
+                string username = ExtractUsernameFromArgs();
+                
+                if (string.IsNullOrEmpty(username))
+                {
+                    Console.WriteLine("No username provided. Application will shutdown.");
+                    Application.Current.Shutdown();
+                    return;
+                }
+
+                Console.WriteLine($"Technical Interview launched with username: {username}");
+                
+                // Hide this window immediately to prevent blank screen
+                this.WindowState = WindowState.Minimized;
+                this.ShowInTaskbar = false;
+                this.Visibility = Visibility.Hidden;
+                
+                // Immediately launch the instruction page in full screen
+                await LaunchInstructionPageAsync(username);
+            }
+            catch (Exception ex)
             {
-                Console.WriteLine("No username provided. Application will shutdown.");
+                Console.WriteLine($"Error in MainWindow_Loaded: {ex.Message}");
+                MessageBox.Show($"Error starting application: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
                 Application.Current.Shutdown();
-                return;
             }
-
-            Console.WriteLine($"Technical Interview launched with username: {username}");
-            
-            // Show exam interface immediately (system check handled by SafeExamBrowser)
-            examGrid.Visibility = Visibility.Visible;
-            HookKeyboard(); // Retain security features
-            
-            // Go directly to instruction page (authentication already handled by SafeExamBrowser)
-            await StartFromInstructionPageAsync(username);
         }
 
         private void MainWindow_SourceInitialized(object sender, EventArgs e)
@@ -246,30 +243,30 @@ namespace TechnicalInterview
             return IntPtr.Zero;
         }
 
-        private async Task StartFromInstructionPageAsync(string username)
+        private async Task LaunchInstructionPageAsync(string username)
         {
             try
             {
-                Console.WriteLine("Starting Technical Interview from instruction page...");
+                Console.WriteLine("Launching Technical Interview instruction page...");
                 
-                // Set exam mode active
-                examModeActive = true;
+                // Set up the window hook for hotkey registration
+                _source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+                _source.AddHook(HwndHook);
+
+                // Register Alt+Tab hotkey
+                RegisterHotKey(_source.Handle, HOTKEY_ID, MOD_ALT, VK_TAB);
                 
                 // Hook keyboard for security
                 HookKeyboard();
                 
-                // Show status message
-                statusMessage.Visibility = Visibility.Visible;
-                statusText.Text = "Technical Interview mode activated. Starting instruction page...";
-                statusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4CAF50"));
-                
-                // Wait a moment for UI to update
-                await Task.Delay(1000);
-                
-                // Launch the instruction page with a flag to indicate it was launched from SafeExamBrowser
+                // Launch the instruction page in full screen
                 var instructionPage = new InstructionPage(username);
                 instructionPage.Owner = this;
                 instructionPage.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                instructionPage.WindowState = WindowState.Maximized;
+                instructionPage.WindowStyle = WindowStyle.None;
+                instructionPage.ResizeMode = ResizeMode.NoResize;
+                instructionPage.Topmost = true;
                 
                 // Set a flag to indicate this was launched from SafeExamBrowser
                 // This will prevent the instruction page from starting its own interview flow
@@ -283,17 +280,21 @@ namespace TechnicalInterview
                 };
                 
                 instructionPage.Show();
+                instructionPage.Activate();
+                instructionPage.Focus();
                 
-                // Hide the main window
-                this.WindowState = WindowState.Minimized;
-                this.ShowInTaskbar = false;
+                // Force the instruction page to stay on top
+                SetWindowPos(new WindowInteropHelper(instructionPage).Handle, 
+                            (IntPtr)HWND_TOPMOST, 
+                            0, 0, 0, 0, 
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
                 
-                Console.WriteLine("Instruction page launched successfully.");
+                Console.WriteLine("Instruction page launched successfully in full screen.");
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error starting from instruction page: {ex.Message}");
-                MessageBox.Show($"Error starting instruction page: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                Console.WriteLine($"Error launching instruction page: {ex.Message}");
+                MessageBox.Show($"Error launching instruction page: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -370,66 +371,9 @@ namespace TechnicalInterview
         //     this.Focus();
         // }
 
-        private void Window_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (!examModeActive) return;
+        // Window_KeyDown - REMOVED: Exam grid removed, creating blank slate
 
-            // Special admin exit combination: Ctrl+Shift+X
-            if (Keyboard.IsKeyDown(Key.LeftCtrl) &&
-                Keyboard.IsKeyDown(Key.LeftShift) &&
-                e.Key == Key.X)
-            {
-                e.Handled = true; // Prevent the key from being processed further
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    try
-                    {
-                        ExitExamMode();
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show($"Error exiting exam mode: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                    }
-                }));
-                return;
-            }
-
-            // Block other Ctrl/Alt combos
-            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control ||
-                (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt)
-            {
-                e.Handled = true;
-            }
-        }
-
-        private void ExitExamMode()
-        {
-            try
-            {
-                // Remove keyboard hook
-                if (_hookID != IntPtr.Zero)
-                {
-                    UnhookWindowsHookEx(_hookID);
-                    _hookID = IntPtr.Zero;
-                }
-
-                // Set shutdown mode to prevent window closing events
-                Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-
-                // Close all windows
-                foreach (Window window in Application.Current.Windows)
-                {
-                    window.Close();
-                }
-
-                // Exit the application
-                Application.Current.Shutdown();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Error exiting exam mode: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
+        // ExitExamMode - REMOVED: Exam grid removed, creating blank slate
 
         private void KillTaskManager()
         {
@@ -516,72 +460,13 @@ namespace TechnicalInterview
             return IntPtr.Zero;
         }
 
-        private void ExitExam_Click(object sender, RoutedEventArgs e)
-        {
-            ExitExamMode();
-        }
+        // ExitExam_Click - REMOVED: Exam grid removed, creating blank slate
 
-        private async void StartInterviewButton_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                Console.WriteLine("StartInterviewButton_Click started");
-                Console.WriteLine($"Current window state: {this.WindowState}, IsVisible: {this.IsVisible}, Topmost: {this.Topmost}");
-                
-                // Show immediate feedback to user
-                var startButton = sender as Button;
-                if (startButton != null)
-                {
-                    startButton.IsEnabled = false;
-                    startButton.Content = "Starting Interview...";
-                    startButton.Opacity = 0.8;
-                }
+        // StartInterviewButton_Click - REMOVED: Exam grid removed, creating blank slate
 
-                // Start the technical interview flow
-                await StartTechnicalInterviewFlow();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Start interview error: {ex.Message}");
-                MessageBox.Show($"Error starting interview: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            // finally
-            // {
-            //     // Restore start button
-            //     var startButton = sender as Button;
-            //     if (startButton != null)
-            //     {
-            //         startButton.IsEnabled = true;
-            //         startButton.Content = "Start Interview";
-            //         startButton.Opacity = 1.0;
-            //     }
-            // }
-        }
+        // StartTechnicalInterviewFlow - REMOVED: Exam grid removed, creating blank slate
 
-        private async Task StartTechnicalInterviewFlow()
-        {
-            try
-            {
-                // Start the actual interview directly (instruction page already shown when launched from SafeExamBrowser)
-                await StartActualInterview();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Technical interview flow error: {ex.Message}");
-                throw;
-            }
-        }
-
-        private async Task ShowInstructionPage()
-        {
-            // Create and show instruction window
-            var instructionWindow = new TechnicalInterviewInstructionWindow();
-            instructionWindow.Owner = this;
-            instructionWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            
-            // Show the instruction window and wait for it to close
-            instructionWindow.ShowDialog();
-        }
+        // ShowInstructionPage - REMOVED: Exam grid removed, creating blank slate
 
         // private async Task ShowVoiceCheckPage()
         // {
@@ -596,227 +481,57 @@ namespace TechnicalInterview
 
         private async Task StartActualInterview()
         {
-                Console.WriteLine("Creating CameraCaptureWindow...");
-            // Show camera window for the actual interview
-            // Use username from command line arguments since authentication is handled by SafeExamBrowser
-            string username = ExtractUsernameFromArgs();
-            var cameraWindow = new CameraCaptureWindow(username, null); // No auth service needed
-                cameraWindow.Owner = this;
-                cameraWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-                cameraWindow.Show();
-                cameraWindow.Activate();
-                cameraWindow.Focus();
-                Console.WriteLine("CameraCaptureWindow shown and activated");
+            try
+            {
+                Console.WriteLine("Starting actual Technical Interview...");
+                
+                // Camera capture already handled by SafeExamBrowser, so we go directly to the interview
+                string username = ExtractUsernameFromArgs();
+                
+                // Hook keyboard to prevent Alt+Tab and other shortcuts
+                HookKeyboard();
 
-                        // Set up exam mode
-                        examModeActive = true;
-                        
-                                                // Hook keyboard to prevent Alt+Tab and other shortcuts
-                        HookKeyboard();
-
-                        // Background checking now handled by SafeExamBrowser
-
-                        // Update UI elements
-                            this.Topmost = true;
-
-                            // Show status message
-                            statusMessage.Visibility = Visibility.Visible;
-            statusText.Text = "Technical Interview mode activated. All unauthorized applications have been closed.";
-                            statusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4CAF50"));
-
-            // Make window non-resizable and non-movable
-                            this.ResizeMode = ResizeMode.NoResize;
-            this.WindowStyle = WindowStyle.None;
-                            this.Topmost = true;
-                            this.WindowState = WindowState.Maximized;
-                            this.PreviewKeyDown += MainWindow_PreviewKeyDown;
-
-                            // Force the window to stay on top
-                            SetWindowPos(new WindowInteropHelper(this).Handle, 
-                                        (IntPtr)HWND_TOPMOST, 
-                                        0, 0, 0, 0, 
-                                        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-
-                            // Force a UI refresh
-                            this.UpdateLayout();
-
-                            // Ensure the window is activated and focused
-                            this.Activate();
-                            this.Focus();
-                            SetForegroundWindow(new WindowInteropHelper(this).Handle);
+                // Background checking now handled by SafeExamBrowser
+                
+                // TODO: Launch the actual technical interview interface here
+                // This could be a new window or page that contains the actual interview questions
+                Console.WriteLine($"Technical Interview started for user: {username}");
+                
+                // For now, show a message that the interview is ready
+                MessageBox.Show($"Technical Interview is ready to begin for user: {username}", 
+                               "Interview Ready", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error starting actual interview: {ex.Message}");
+                MessageBox.Show($"Error starting interview: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
-        private void InitializeExam()
-        {
-            // Minimal build: just show a message
-            MessageBox.Show("Exam initialization (UI panels skipped in minimal build)");
-            // examModePanel.Visibility = Visibility.Visible;
-            // loginPanel.Visibility = Visibility.Collapsed;
-            // ... rest of your exam initialization code
-        }
+        // InitializeExam - REMOVED: Exam grid removed, creating blank slate
 
         // StartTechnicalInterview - REMOVED: No longer needed (authentication handled by SafeExamBrowser)
 
-        private void AdminLogin_Click(object sender, RoutedEventArgs e)
-        {
-            // Create a simple password dialog for admin login
-            var passwordBox = new PasswordBox();
-            var stackPanel = new StackPanel();
-            stackPanel.Children.Add(new TextBlock { Text = "Enter admin password:", Margin = new Thickness(0, 0, 0, 10) });
-            stackPanel.Children.Add(passwordBox);
+        // AdminLogin_Click - REMOVED: Exam grid removed, creating blank slate
 
-            var dialog = new Window
-            {
-                Title = "Admin Login",
-                Content = stackPanel,
-                SizeToContent = SizeToContent.WidthAndHeight,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Owner = this,
-                ResizeMode = ResizeMode.NoResize,
-                Width = 300,
-                Padding = new Thickness(20)
-            };
+        // MainWindow_PreviewKeyDown - REMOVED: Exam grid removed, creating blank slate
 
-            var buttonPanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
-            var loginButton = new Button { Content = "Login", Width = 80, Height = 30, Margin = new Thickness(0, 0, 10, 0) };
-            var cancelButton = new Button { Content = "Cancel", Width = 80, Height = 30 };
+        // OnClosing - REMOVED: Exam grid removed, creating blank slate
 
-            loginButton.Click += (s, args) =>
-            {
-                // TODO: Replace with actual admin password check
-                if (passwordBox.Password == "admin123")
-                {
-                    dialog.DialogResult = true;
-                    dialog.Close();
-                    MessageBox.Show("Admin access granted!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
-                    // Handle admin access here
-                }
-                else
-                {
-                    MessageBox.Show("Invalid password!", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                }
-            };
-
-            cancelButton.Click += (s, args) =>
-            {
-                dialog.DialogResult = false;
-                dialog.Close();
-            };
-
-            buttonPanel.Children.Add(loginButton);
-            buttonPanel.Children.Add(cancelButton);
-            stackPanel.Children.Add(buttonPanel);
-
-            dialog.ShowDialog();
-        }
-
-        private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
-        {
-            // Block common shortcuts
-            if (
-                (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control ||
-                (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt ||
-                (Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows
-            )
-            {
-                e.Handled = true;
-            }
-
-            // Block specific keys
-            if (e.Key == Key.System || e.Key == Key.LeftAlt || e.Key == Key.RightAlt ||
-                e.Key == Key.LeftCtrl || e.Key == Key.RightCtrl ||
-                e.Key == Key.LWin || e.Key == Key.RWin)
-            {
-                e.Handled = true;
-            }
-        }
-
-        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
-        {
-            // Only show popup if not shutting down
-            if (!Application.Current.ShutdownMode.HasFlag(ShutdownMode.OnExplicitShutdown))
-            {
-                if (examModeActive)
-                {
-                    e.Cancel = true;
-                    MessageBox.Show("You cannot close the exam window during the exam.");
-                }
-            }
-            base.OnClosing(e);
-        }
-
-        private void Window_StateChanged(object sender, EventArgs e)
-        {
-            if (this.WindowState == WindowState.Minimized)
-                this.Close(); // <-- Remove this if present
-        }
+        // Window_StateChanged - REMOVED: Exam grid removed, creating blank slate
 
 
 
         // GetRunningProcesses - REMOVED: System check now handled by SafeExamBrowser
 
-        private void SubmitButton_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                // Show confirmation dialog
-                var result = MessageBox.Show(
-                    "Are you sure you want to submit your exam? This action cannot be undone.",
-                    "Confirm Submission",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
+        // SubmitButton_Click - REMOVED: Exam grid removed, creating blank slate
 
-                if (result == MessageBoxResult.Yes)
-                {
-                    // Stop the exam timer
-                    if (examTimer != null)
-                    {
-                        examTimer.Stop();
-                    }
-
-                    // Create and show the score page
-                    var scorePage = new ScorePage();
-                    
-                    // Set the score page as the main window
-                    Application.Current.MainWindow = scorePage;
-                    
-                    // Show the score page firstp
-                    scorePage.Show();
-                    
-                    // Then hide the current window
-                    this.Hide();
-                    
-                    // When score page is closed, exit the application
-                    scorePage.Closed += (s, args) =>
-                    {
-                        // Exit exam mode and close the application
-                        ExitExamMode();
-                    };
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(
-                    $"Error submitting exam: {ex.Message}",
-                    "Error",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
-            }
-        }
-
-        private void ExamTimer_Tick(object sender, EventArgs e)
-        {
-            // Timer tick logic will be handled in ExamPage
-        }
+        // ExamTimer_Tick - REMOVED: Exam grid removed, creating blank slate
 
 
 
 
     }
 
-    // Stub for missing ScorePage
-    public class ScorePage : Window
-    {
-        public ScorePage() { }
-    }
+    // ScorePage - REMOVED: Exam grid removed, creating blank slate
 }
