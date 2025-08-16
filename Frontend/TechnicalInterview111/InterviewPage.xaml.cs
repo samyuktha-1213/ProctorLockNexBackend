@@ -381,7 +381,7 @@ namespace TechnicalInterview
             try
             {
                 // Show the break page
-                var breakPage = new TechnicalInterviewBreakPage(userId, _authService, _technicalInterviewService);
+                var breakPage = new TechnicalInterviewBreakPage(userId, username, _authService, _technicalInterviewService);
                 breakPage.Show();
                 
                 // Close the current interview page
@@ -458,7 +458,7 @@ namespace TechnicalInterview
                 // Still try to show HR instruction page even if there's an error
                 try
                 {
-                    var hrInstructionPage = new HRInterview.InstructionPage(userId);
+                    var hrInstructionPage = new HRInterview.InstructionPage(username);
                     hrInstructionPage.Show();
                     this.Close();
                 }

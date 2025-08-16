@@ -16,6 +16,7 @@ namespace TechnicalInterview
     public partial class TechnicalInterviewBreakPage : Window
     {
         private readonly string userId;
+        private readonly string username;
         private readonly TechnicalInterview.Services.AuthenticationService _authService;
         private readonly TechnicalInterview.Services.TechnicalInterviewService _technicalInterviewService;
 
@@ -56,16 +57,28 @@ namespace TechnicalInterview
         [DllImport("user32.dll")]
         private static extern short GetKeyState(int nVirtKey);
 
-        public TechnicalInterviewBreakPage(string userId, TechnicalInterview.Services.AuthenticationService authService, TechnicalInterview.Services.TechnicalInterviewService technicalInterviewService)
+        public TechnicalInterviewBreakPage(string userId, string username, TechnicalInterview.Services.AuthenticationService authService, TechnicalInterview.Services.TechnicalInterviewService technicalInterviewService)
         {
             InitializeComponent();
             this.userId = userId;
+            this.username = username;
             this._authService = authService;
             this._technicalInterviewService = technicalInterviewService;
+            
+            // Ensure the button is properly initialized
+            this.Loaded += Window_Loaded;
         }
 
         private void Window_Loaded(object sender, RoutedEventArgs e)
         {
+            // Ensure the continue button is enabled and clickable
+            if (ContinueButton != null)
+            {
+                ContinueButton.IsEnabled = true;
+                ContinueButton.Focusable = true;
+                ContinueButton.Click += ContinueButton_Click;
+            }
+            
             // Set up keyboard hooking
             HookKeyboard();
 
@@ -99,8 +112,21 @@ namespace TechnicalInterview
         {
             try
             {
+                // Temporarily disable keyboard hook to ensure button works
+                if (_hookID != IntPtr.Zero)
+                {
+                    UnhookWindowsHookEx(_hookID);
+                    _hookID = IntPtr.Zero;
+                }
+                
+                // Stop focus timer to prevent interference
+                if (focusTimer != null)
+                {
+                    focusTimer.Stop();
+                }
+                
                 // Immediately show HR interview instruction page
-                var hrInstructionPage = new HRInterview.InstructionPage(userId);
+                var hrInstructionPage = new HRInterview.InstructionPage(username);
                 hrInstructionPage.Show();
                 
                 // Close the break page
@@ -147,7 +173,7 @@ namespace TechnicalInterview
                 // Still try to show HR instruction page even if there's an error
                 try
                 {
-                    var hrInstructionPage = new HRInterview.InstructionPage(userId);
+                    var hrInstructionPage = new HRInterview.InstructionPage(username);
                     hrInstructionPage.Show();
                     this.Close();
                 }
@@ -201,8 +227,8 @@ namespace TechnicalInterview
 
         private void FocusTimer_Tick(object sender, EventArgs e)
         {
-            // Ensure window stays on top
-            if (!this.IsActive)
+            // Ensure window stays on top, but don't interfere with button clicks
+            if (!this.IsActive && !this.IsMouseOver)
             {
                 this.Activate();
             }

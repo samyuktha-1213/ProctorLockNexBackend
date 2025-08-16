@@ -127,7 +127,12 @@ namespace HRInterview
             string currentProcessName = Process.GetCurrentProcess().ProcessName;
             allowedProcesses.Add(currentProcessName);
 
-            // Note: App check system removed - now handled globally by SafeExamBrowser
+            // Setup the background app checking timer
+            appCheckTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(CHECK_INTERVAL_MS)
+            };
+            appCheckTimer.Tick += AppCheckTimer_Tick;
 
             // Register for application closing event
             this.Closing += MainWindow_Closing;
@@ -173,49 +178,6 @@ namespace HRInterview
             return IntPtr.Zero;
         }
 
-        private async Task StartFromInstructionPageAsync(string username)
-        {
-            try
-            {
-                Console.WriteLine("Starting HR Interview from instruction page...");
-                
-                // Hide the system check grid and show exam grid
-                preExamGrid.Visibility = Visibility.Collapsed;
-                examGrid.Visibility = Visibility.Visible;
-                
-                // Set exam mode active
-                examModeActive = true;
-                
-                // Note: App check timer removed - now handled globally by SafeExamBrowser
-                HookKeyboard();
-                
-                // Show status message
-                statusMessage.Visibility = Visibility.Visible;
-                statusText.Text = "HR Interview mode activated. Starting instruction page...";
-                statusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4CAF50"));
-                
-                // Wait a moment for UI to update
-                await Task.Delay(1000);
-                
-                // Launch the instruction page
-                var instructionPage = new InstructionPage(username);
-                instructionPage.Owner = this;
-                instructionPage.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-                instructionPage.Show();
-                
-                // Hide the main window
-                this.WindowState = WindowState.Minimized;
-                this.ShowInTaskbar = false;
-                
-                Console.WriteLine("Instruction page launched successfully.");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error starting from instruction page: {ex.Message}");
-                MessageBox.Show($"Error starting instruction page: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
         private void MainWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
 
@@ -231,7 +193,8 @@ namespace HRInterview
                 _hookID = IntPtr.Zero;
             }
 
-            // Note: App check timer removed - now handled globally by SafeExamBrowser
+            // Stop the timer
+            appCheckTimer.Stop();
 
             // Unregister the hotkey when the window is closing
             if (_source != null)
@@ -240,7 +203,15 @@ namespace HRInterview
             }
         }
 
-        // App check functionality removed - now handled globally by SafeExamBrowser
+        private void AppCheckTimer_Tick(object sender, EventArgs e)
+        {
+            if (examModeActive)
+            {
+                // When in exam mode, automatically close unauthorized processes
+                CloseUnauthorizedProcesses(true);
+                KillTaskManager();
+            }
+        }
 
         private void DetectRunningApps()
         {
@@ -620,7 +591,7 @@ namespace HRInterview
 
         }
 
-        private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
             // Set up the window hook for hotkey registration
             _source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
@@ -629,35 +600,8 @@ namespace HRInterview
             // Register Alt+Tab hotkey
             RegisterHotKey(_source.Handle, HOTKEY_ID, MOD_ALT, VK_TAB);
 
-            // Check command line arguments
-            string[] args = Environment.GetCommandLineArgs();
-            bool launchedFromSafeExamBrowser = args.Length > 1 && args[1] == "--from-safebrowser";
-            bool startFromInstruction = args.Length > 2 && args[2] == "--start-instruction";
-            
-            // Extract username from command line arguments
-            string username = null;
-            for (int i = 0; i < args.Length - 1; i++)
-            {
-                if (args[i] == "--username" && i + 1 < args.Length)
-                {
-                    username = args[i + 1];
-                    break;
-                }
-            }
-            
-            if (launchedFromSafeExamBrowser && startFromInstruction)
-            {
-                Console.WriteLine("HR Interview launched from SafeExamBrowser with instruction start flag.");
-                Console.WriteLine($"Username from command line: {username}");
-                // Skip system check and login, go directly to instruction page
-                await StartFromInstructionPageAsync(username);
-            }
-            else
-            {
-                Console.WriteLine("HR Interview application loaded normally.");
-                // Initial detection of running apps
-                DetectRunningApps();
-            }
+            // Initial detection of running apps
+            DetectRunningApps();
         }
 
         private void Window_KeyDown(object sender, KeyEventArgs e)
@@ -719,7 +663,8 @@ namespace HRInterview
         {
             try
             {
-                // Note: App check timer removed - now handled globally by SafeExamBrowser
+                // Stop the periodic checking
+                appCheckTimer.Stop();
 
                 // Remove keyboard hook
                 if (_hookID != IntPtr.Zero)
