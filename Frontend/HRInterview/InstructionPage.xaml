@@ -4,10 +4,9 @@
         Title="HR Interview Instructions" 
         WindowState="Maximized"
         WindowStartupLocation="CenterScreen"
-        ResizeMode="CanResize"
-        WindowStyle="SingleBorderWindow"
-        Topmost="True"
-        ShowInTaskbar="True">
+        ResizeMode="NoResize"
+        WindowStyle="None"
+        Topmost="True">
         
     <Grid Background="#F0F2F5">
         <Grid.RowDefinitions>

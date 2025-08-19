@@ -11,10 +11,9 @@
         Background="#F0F2F5"
         WindowStartupLocation="CenterScreen"
         WindowState="Maximized"
-        ResizeMode="CanResize"
-        WindowStyle="SingleBorderWindow"
-        Topmost="True"
-        ShowInTaskbar="True">
+        ResizeMode="NoResize"
+        WindowStyle="None"
+        Topmost="True">
 
     <Window.Resources>
         <!-- Button Styles -->

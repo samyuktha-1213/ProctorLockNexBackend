@@ -13,6 +13,7 @@ using System.Runtime.InteropServices;
 using System.Linq;
 using System.Windows.Threading;
 using NAudio.Wave;
+using System.Windows.Threading;
 
 namespace HRInterview
 {
@@ -21,9 +22,44 @@ namespace HRInterview
         private string username;
         private VideoCaptureDevice videoSource;
         private WaveInEvent waveIn;
+        private bool _isProceedingToInterview = false;
         private const int VK_SNAPSHOT = 0x2C;
         private const int SC_PRINTSCREEN = 0x0001;
         private const int WM_SYSCOMMAND = 0x0112;
+        
+        // Keyboard hook for Alt+Tab blocking
+        private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+        private static IntPtr _hookID = IntPtr.Zero;
+        private static LowLevelKeyboardProc _proc = HookCallback;
+        private HwndSource _source;
+        
+        // Focus timer to ensure window stays on top
+        private DispatcherTimer focusTimer;
+        
+        // Constants for keyboard hooking
+        private const int WH_KEYBOARD_LL = 13;
+        private const int WM_KEYDOWN = 0x0100;
+        private const int WM_SYSKEYDOWN = 0x0104;
+        private const int VK_TAB = 0x09;
+        private const int VK_ESCAPE = 0x1B;
+        private const int VK_LWIN = 0x5B;
+        private const int VK_RWIN = 0x5C;
+        private const int VK_LMENU = 0xA4;
+        private const int VK_RMENU = 0xA5;
+        
+        // DllImport statements for keyboard hooking
+        [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+        
+        [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        
+        [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+        
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
 
         public InstructionPage(string username)
         {
@@ -31,18 +67,46 @@ namespace HRInterview
             this.username = username;
             this.PreviewKeyDown += InstructionPage_PreviewKeyDown;
             
+            // Override window source initialization for full screen
+            this.SourceInitialized += Window_SourceInitialized;
+            
+            // Force full screen mode immediately
+            this.WindowState = WindowState.Maximized;
+            this.WindowStyle = WindowStyle.None;
+            this.ResizeMode = ResizeMode.NoResize;
+            this.Topmost = true;
+            this.ShowInTaskbar = false;
+            this.AllowsTransparency = false;
+            
+            // Set up security features
+            this.Loaded += Window_Loaded;
+            this.Closing += Window_Closing;
+            
+            // Force full screen after window is loaded
+            this.Loaded += (s, e) =>
+            {
+                // Ensure full screen mode
+                this.WindowState = WindowState.Maximized;
+                this.WindowStyle = WindowStyle.None;
+                this.ResizeMode = ResizeMode.NoResize;
+                this.Topmost = true;
+                this.ShowInTaskbar = false;
+                
+                // Force window to front and activate
+                this.Activate();
+                this.Focus();
+                
+                // Attach custom scroll handler for smooth scrolling
+                var scrollViewer = FindVisualChild<ScrollViewer>(this);
+                if (scrollViewer != null)
+                    scrollViewer.PreviewMouseWheel += CustomScrollViewer_PreviewMouseWheel;
+            };
+            
             // Request permissions immediately after window creation
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 RequestPermissions();
             }), DispatcherPriority.Loaded);
-            // Attach custom scroll handler for smooth scrolling
-            this.Loaded += (s, e) =>
-            {
-                var scrollViewer = FindVisualChild<ScrollViewer>(this);
-                if (scrollViewer != null)
-                    scrollViewer.PreviewMouseWheel += CustomScrollViewer_PreviewMouseWheel;
-            };
         }
 
         private void RequestPermissions()
@@ -125,6 +189,9 @@ namespace HRInterview
             {
                 Console.WriteLine("HR Interview: StartInterview_Click - Beginning interview initialization...");
                 Console.WriteLine($"HR Interview: Username parameter: {username}");
+                
+                // Set flag to allow window closing
+                _isProceedingToInterview = true;
                 
                 // Check if camera is available
                 if (!cameraAccessCheckbox.IsChecked ?? false)
@@ -248,14 +315,160 @@ namespace HRInterview
             }
         }
 
-        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        private void Window_Loaded(object sender, RoutedEventArgs e)
         {
-            base.OnClosing(e);
+            // Set up keyboard hooking
+            HookKeyboard();
+            
+            // Set up focus timer
+            focusTimer = new DispatcherTimer();
+            focusTimer.Interval = TimeSpan.FromMilliseconds(100);
+            focusTimer.Tick += FocusTimer_Tick;
+            focusTimer.Start();
+            
+            // Prevent window from being closed or minimized
+            this.StateChanged += Window_StateChanged;
+            this.Deactivated += Window_Deactivated;
+        }
+        
+        private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            // Only allow closing if we're proceeding to the interview
+            // This prevents accidental closure
+            if (!_isProceedingToInterview)
+            {
+                e.Cancel = true;
+                MessageBox.Show("Please use the 'Start Interview' button to proceed. Do not close this window.", 
+                              "Security Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            
+            // Clean up resources
+            if (focusTimer != null)
+            {
+                focusTimer.Stop();
+                focusTimer = null;
+            }
+            
+            if (_hookID != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_hookID);
+                _hookID = IntPtr.Zero;
+            }
+            
+            if (_source != null)
+            {
+                _source.RemoveHook(HwndSourceHook);
+                _source = null;
+            }
+            
             if (videoSource != null && videoSource.IsRunning)
             {
                 videoSource.SignalToStop();
                 videoSource.WaitForStop();
             }
+        }
+        
+        private void HookKeyboard()
+        {
+            _source = HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+            _source?.AddHook(HwndSourceHook);
+            _hookID = SetHook(_proc);
+        }
+        
+        private static IntPtr SetHook(LowLevelKeyboardProc proc)
+        {
+            using (var curProcess = System.Diagnostics.Process.GetCurrentProcess())
+            using (var curModule = curProcess.MainModule)
+            {
+                return SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(curModule.ModuleName), 0);
+            }
+        }
+        
+        private static IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0)
+            {
+                int vkCode = Marshal.ReadInt32(lParam);
+                
+                // Block Alt+Tab, Escape, Windows key, etc.
+                if (vkCode == VK_TAB || vkCode == VK_ESCAPE || vkCode == VK_LWIN || vkCode == VK_RWIN || 
+                    vkCode == VK_LMENU || vkCode == VK_RMENU)
+                {
+                    return (IntPtr)1; // Block the key
+                }
+            }
+            return CallNextHookEx(_hookID, nCode, wParam, lParam);
+        }
+        
+        private void FocusTimer_Tick(object sender, EventArgs e)
+        {
+            // Ensure window stays in full screen and on top
+            if (this.WindowState != WindowState.Maximized)
+            {
+                this.WindowState = WindowState.Maximized;
+            }
+            
+            if (!this.IsActive && !this.IsMouseOver)
+            {
+                this.Activate();
+                this.Focus();
+            }
+            
+            // Ensure window style remains None
+            if (this.WindowStyle != WindowStyle.None)
+            {
+                this.WindowStyle = WindowStyle.None;
+            }
+        }
+        
+        private IntPtr HwndSourceHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            // Handle window messages to prevent moving/resizing
+            const int WM_SYSCOMMAND = 0x0112;
+            const int SC_MOVE = 0xF010;
+            const int SC_SIZE = 0xF000;
+            const int SC_MINIMIZE = 0xF020;
+            const int SC_MAXIMIZE = 0xF030;
+            const int SC_CLOSE = 0xF060;
+            
+            if (msg == WM_SYSCOMMAND)
+            {
+                int command = (int)wParam & 0xFFF0;
+                if (command == SC_MOVE || command == SC_SIZE || command == SC_MINIMIZE || command == SC_CLOSE)
+                {
+                    handled = true;
+                    return IntPtr.Zero; // Block the command
+                }
+            }
+            
+            return IntPtr.Zero;
+        }
+        
+        private void Window_StateChanged(object sender, EventArgs e)
+        {
+            // Prevent window from being minimized
+            if (this.WindowState != WindowState.Maximized)
+            {
+                this.WindowState = WindowState.Maximized;
+            }
+        }
+        
+        private void Window_Deactivated(object sender, EventArgs e)
+        {
+            // Immediately reactivate the window
+            this.Activate();
+            this.Focus();
+        }
+        
+        private void Window_SourceInitialized(object sender, EventArgs e)
+        {
+            // Force full screen mode when window source is initialized
+            this.WindowState = WindowState.Maximized;
+            this.WindowStyle = WindowStyle.None;
+            this.ResizeMode = ResizeMode.NoResize;
+            this.Topmost = true;
+            this.ShowInTaskbar = false;
         }
 
         public static void StopAnyCamera()
