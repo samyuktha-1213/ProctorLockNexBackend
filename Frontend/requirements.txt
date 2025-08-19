@@ -1,25 +1,28 @@
 # V2SEB Exam Applications - Requirements
 # .NET 8.0 Desktop Runtime Required
 # Windows 10/11 x64 Required
-
+ 
 ## System Requirements
 - Windows 10 (19041.0+) or Windows 11
 - .NET 8.0 Desktop Runtime
-
-
+ 
+## DatabaseInit Dependencies
+MongoDB.Driver=3.4.0
+ 
 ## SafeExamBrowser Dependencies
 Aforge=2.2.5
 AForge.Video=2.2.5
 AForge.Video.DirectShow=2.2.5
 AvalonEdit=6.3.1.120
-Supabase=1.0.0
-System.Drawing.Common=8.0.0
 Microsoft.Windows.Compatibility=8.0.0
-Video=0.0.2
 MongoDB.Driver=2.24.0
+Supabase=1.0.0
 supabase-csharp=0.15.0
 Supabase.Storage=2.0.0
-
+System.Drawing.Common=8.0.0
+System.Net.WebSockets.Client=4.3.2
+Video=0.0.2
+ 
 ## TechnicalInterview Dependencies
 AForge=2.2.5
 AForge.Video=2.2.5
@@ -30,21 +33,49 @@ NAudio.Lame=2.1.0
 supabase-csharp=0.15.0
 Supabase.Storage=0.0.3
 System.Drawing.Common=8.0.1
-
+ 
+## TechnicalInterview111 Dependencies
+AForge=2.2.5
+AForge.Video=2.2.5
+AForge.Video.DirectShow=2.2.5
+MongoDB.Driver=2.24.0
+NAudio=2.2.1
+NAudio.Lame=2.1.0
+supabase-csharp=0.15.0
+Supabase.Storage=0.0.3
+System.Drawing.Common=8.0.1
+System.IdentityModel.Tokens.Jwt=7.4.0
+ 
+## HRInterview Dependencies
+AForge=2.2.5
+AForge.Video=2.2.5
+AForge.Video.DirectShow=2.2.5
+MongoDB.Driver=2.24.0
+NAudio=2.1.0
+NAudio.Lame=2.1.0
+supabase-csharp=0.15.0
+Supabase.Storage=0.0.3
+System.Drawing.Common=8.0.1
+System.IdentityModel.Tokens.Jwt=7.4.0
+ 
 ## Installation Commands
+# For DatabaseInit:
+dotnet add package MongoDB.Driver --version 3.4.0
+ 
 # For SafeExamBrowser:
 dotnet add package Aforge --version 2.2.5
 dotnet add package AForge.Video --version 2.2.5
 dotnet add package AForge.Video.DirectShow --version 2.2.5
 dotnet add package AvalonEdit --version 6.3.1.120
-dotnet add package Supabase --version 1.0.0
-dotnet add package System.Drawing.Common --version 8.0.0
 dotnet add package Microsoft.Windows.Compatibility --version 8.0.0
-dotnet add package Video --version 0.0.2
 dotnet add package MongoDB.Driver --version 2.24.0
+dotnet add package Supabase --version 1.0.0
 dotnet add package supabase-csharp --version 0.15.0
 dotnet add package Supabase.Storage --version 2.0.0
-
+dotnet add package System.Drawing.Common --version 8.0.0
+dotnet add package System.Net.WebSockets.Client --version 4.3.2
+dotnet add package Video --version 0.0.2
+ 
 # For TechnicalInterview:
 dotnet add package AForge --version 2.2.5
 dotnet add package AForge.Video --version 2.2.5
@@ -55,8 +86,32 @@ dotnet add package NAudio.Lame --version 2.1.0
 dotnet add package supabase-csharp --version 0.15.0
 dotnet add package Supabase.Storage --version 0.0.3
 dotnet add package System.Drawing.Common --version 8.0.1
-
+ 
+# For TechnicalInterview111:
+dotnet add package AForge --version 2.2.5
+dotnet add package AForge.Video --version 2.2.5
+dotnet add package AForge.Video.DirectShow --version 2.2.5
+dotnet add package MongoDB.Driver --version 2.24.0
+dotnet add package NAudio --version 2.2.1
+dotnet add package NAudio.Lame --version 2.1.0
+dotnet add package supabase-csharp --version 0.15.0
+dotnet add package Supabase.Storage --version 0.0.3
+dotnet add package System.Drawing.Common --version 8.0.1
+dotnet add package System.IdentityModel.Tokens.Jwt --version 7.4.0
+ 
+# For HRInterview:
+dotnet add package AForge --version 2.2.5
+dotnet add package AForge.Video --version 2.2.5
+dotnet add package AForge.Video.DirectShow --version 2.2.5
+dotnet add package MongoDB.Driver --version 2.24.0
+dotnet add package NAudio --version 2.1.0
+dotnet add package NAudio.Lame --version 2.1.0
+dotnet add package supabase-csharp --version 0.15.0
+dotnet add package Supabase.Storage --version 0.0.3
+dotnet add package System.Drawing.Common --version 8.0.1
+dotnet add package System.IdentityModel.Tokens.Jwt --version 7.4.0
+ 
 ## Configuration Required
 - MongoDB Connection String
 - Supabase URL and API Key
-- Camera and microphone permissions 
+- Camera and microphone permissions
